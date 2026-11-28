@@ -1,23 +1,19 @@
-name: ci
+name: Fedora user install build
 
-# Fast, cheap checks on every push/PR. Runs on a GitHub-hosted Linux runner
-# (1x billing) so it never ties up your Mac — the self-hosted runner is
-# reserved for release builds. Tag pushes are handled by release.yml.
 on:
-  push:
-    branches: [main, next]
-  pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  check:
+  build:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Install Linux system dependencies
         run: |
@@ -34,15 +30,15 @@ jobs:
             file
 
       - name: Install Rust (stable)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: "./src-tauri -> target"
 
       - name: Install Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           # `bun lint` is currently shipped on Bun's official canary channel.
           # setup-bun accepts the channel name, but rejects a raw commit SHA.
@@ -51,18 +47,26 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Typecheck
-        run: bun run typecheck
+      - name: Verify the fork source tree
+        run: |
+          test "$(git rev-parse HEAD^)" = b791b6f6fe9b972c4b2118ba060e9d3b346c1300
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci.yml
 
-      - name: Lint
-        run: bun lint
+      - name: Compile the desktop binary
+        run: bun run tauri build --no-bundle
 
-      - name: Frontend tests
-        run: bun test
+      - name: Record build source and checksums
+        run: |
+          mkdir -p install-artifact
+          install -m 0755 src-tauri/target/release/reviewly install-artifact/reviewly
+          printf '%s\n' b791b6f6fe9b972c4b2118ba060e9d3b346c1300 > install-artifact/SOURCE_COMMIT
+          cd install-artifact
+          sha256sum reviewly SOURCE_COMMIT > SHA256SUMS
 
-      - name: Build frontend
-        run: bun run build
-
-      - name: Rust tests
-        working-directory: src-tauri
-        run: cargo test --locked --all-targets
+      - name: Upload user install artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reviewly-fedora-fullscreen
+          path: install-artifact/
+          if-no-files-found: error
+          retention-days: 7
