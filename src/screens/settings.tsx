@@ -469,7 +469,7 @@ export function SettingsScreen() {
               />
               <Toggle
                 label="Fold generated files and lockfiles"
-                hint="They stay in the list, under their own heading, closed until you open one. Format-only and comment-only changes fold with them."
+                hint="They stay in their folders and start collapsed. Format-only and comment-only changes fold with them."
                 checked={prefs.hideNoise}
                 onChange={(v) => set("hideNoise", v)}
               />
