@@ -49,7 +49,7 @@ jobs:
 
       - name: Verify the fork source tree
         run: |
-          test "$(git diff --name-only ea9f211b292458b9542e4d93b5d083997aff850f HEAD)" = .github/workflows/ci.yml
+          test "$(git diff --name-only de6a155378676ce6cecb04904b90a1d6ac499ca8 HEAD)" = .github/workflows/ci.yml
 
       - name: Typecheck and test
         run: |
@@ -59,18 +59,21 @@ jobs:
       - name: Compile the desktop binary
         run: bun run tauri build --no-bundle
 
+      - name: Test branch comparison against moving Git refs
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib branch_review_tests
+
       - name: Record build source and checksums
         run: |
           mkdir -p install-artifact
           install -m 0755 src-tauri/target/release/reviewly install-artifact/reviewly
-          printf '%s\n' ea9f211b292458b9542e4d93b5d083997aff850f > install-artifact/SOURCE_COMMIT
+          printf '%s\n' de6a155378676ce6cecb04904b90a1d6ac499ca8 > install-artifact/SOURCE_COMMIT
           cd install-artifact
           sha256sum reviewly SOURCE_COMMIT > SHA256SUMS
 
       - name: Upload user install artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: reviewly-fedora-branch-picker
+          name: reviewly-fedora-review-session
           path: install-artifact/
           if-no-files-found: error
           retention-days: 7
