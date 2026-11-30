@@ -41,7 +41,7 @@ import { MoreMenu } from "@/features/pr/actions";
 import { prContext } from "@/features/pr/ai";
 import { anchorDraft, commentVersion, formatInlineDrafts, mapDraft } from "@/features/pr/branch-review";
 import { BranchReviewLink, currentPullDiff } from "@/features/pr/branch-review-link";
-import { AskDrawer } from "@/features/pr/ask";
+import { AskDrawer, useAskRunning } from "@/features/pr/ask";
 import { AutoFixButton } from "@/features/pr/autofix";
 import { useLocalCloneLookup } from "@/features/pr/clone";
 import { SubmitDialog, SubmitReviewButton } from "@/features/pr/decide";
@@ -221,6 +221,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
     if (done) prefsStore.update((p) => ({ ...p, askWidth: w }));
   }, []);
   const [ask, setAsk] = useState(false);
+  const askRunning = useAskRunning(prKey);
   const [order, setOrder] = useState<FilesOrder>(prefs.filesOrder);
   useEffect(() => {
     if (order === "guided") setView("guided");
@@ -1356,8 +1357,13 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       {!branch ? <IconButton label="Snooze until tomorrow (s)" onClick={snooze}>
         <Moon className="size-4" strokeWidth={1.75} />
       </IconButton> : null}
-      <IconButton label={branch ? "Ask about this branch (a)" : "Ask about this PR (a)"} onClick={() => setAsk((o) => !o)} pressed={ask}>
-        <Sparkles className="ai-spark size-4" strokeWidth={1.75} />
+      <IconButton
+        label={`Ask about this ${branch ? "branch" : "PR"} (a)${askRunning ? " · AI is running" : ""}`}
+        onClick={() => setAsk((open) => !open)}
+        pressed={ask}
+        className={askRunning ? "bg-blue-500/10 text-blue-600 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-400" : undefined}
+      >
+        <Sparkles className={askRunning ? "size-4" : "ai-spark size-4"} strokeWidth={1.75} />
       </IconButton>
       {view === "files" || view === "guided" ? (
         <>
@@ -1417,6 +1423,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       split,
       filesHidden,
       ask,
+      askRunning,
       drafts.length,
       pull,
       clone,

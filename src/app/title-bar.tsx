@@ -143,11 +143,15 @@ export function TitleBar({
         ) : (
           <span
             role="status"
-            className="mr-3 flex h-7 max-w-56 shrink-0 items-center gap-2 rounded-md bg-raise px-2.5 text-[11.5px] text-ink-2"
+            className={cn(
+              "mr-3 flex h-7 max-w-56 shrink-0 items-center gap-2 rounded-md bg-raise px-2.5 text-[11.5px] text-ink-2",
+              currentActivity.key.startsWith("chat:") && "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+            )}
             title={currentActivity.label}
           >
             <LoaderCircle
-              className="size-3.5 shrink-0 animate-spin text-workspace"
+              className={cn("size-3.5 shrink-0 animate-spin",
+                !currentActivity.key.startsWith("chat:") && "text-workspace")}
               strokeWidth={1.75}
               aria-hidden="true"
             />
