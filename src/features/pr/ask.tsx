@@ -19,7 +19,15 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ChatMessage, chatPrompt, useAiRun } from "./ai";
+import {
+  type AiRun,
+  cancelBackground,
+  type ChatMessage,
+  chatPrompt,
+  startBackground,
+  useBackgroundRun,
+  useBackgroundRunning,
+} from "./ai";
 import {
   clearChat,
   setChatDraft,
@@ -34,6 +42,10 @@ const STARTERS = [
   "Review it for me.",
   "Any behaviour change without a test?",
 ];
+
+const idleAskRun: AiRun = { text: "", running: false, error: null, progress: null };
+const askRunKey = (prKey: string) => `chat:${prKey}`;
+export const useAskRunning = (prKey: string) => useBackgroundRunning(askRunKey(prKey));
 
 /** The Ask conversation in its own window, beside the app. The same transcript, kept on the machine. */
 async function openChatWindow(ref: PrRef): Promise<void> {
@@ -115,10 +127,12 @@ export function AskPanel({
   const chat = useChat(prKey);
   const messages = chat.messages;
   const [q, setQ] = useState(chat.draft);
-  const ai = useAiRun();
+  const runKey = askRunKey(prKey);
+  const ai = useBackgroundRun(runKey) ?? idleAskRun;
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const [lastQuestion, setLastQuestion] = useState<string | null>(null);
+  const lastMessage = messages.at(-1);
+  const lastQuestion = lastMessage?.role === "user" ? lastMessage.content : null;
 
   // The unsent question survives a close and a restart.
   useEffect(() => {
@@ -139,20 +153,19 @@ export function AskPanel({
   ) => {
     const text = question.trim();
     if (!text || ai.running) return;
-    setChatMessages(prKey, [...history, { role: "user", content: text }]);
-    setLastQuestion(text);
+    const nextMessages = [...history, { role: "user", content: text } satisfies ChatMessage];
+    setChatMessages(prKey, nextMessages);
+    setChatDraft(prKey, "");
     setQ("");
-    ai.start(
-      `chat:${prKey}`,
+    void startBackground(
+      runKey,
       chatPrompt(context, history, text, { instructions, hasClone: !!cwd }),
-      (answer) =>
-        setChatMessages(prKey, [
-          ...history,
-          { role: "user", content: text },
-          { role: "assistant", content: answer },
-        ]),
-      "Answering",
       cwd,
+      "AI answering",
+      (answer) => {
+        setChatMessages(prKey, [...nextMessages, { role: "assistant", content: answer }]);
+        toast.done("AI answer ready");
+      },
     );
   };
   /** Drop the last answer and ask its question again. */
@@ -375,7 +388,7 @@ export function AskPanel({
             ) : null}
           </div>
           {ai.running ? (
-            <button type="button" onClick={ai.cancel} className="ask-stop">
+            <button type="button" onClick={() => cancelBackground(runKey)} className="ask-stop">
               Stop
             </button>
           ) : null}

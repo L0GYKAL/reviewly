@@ -222,14 +222,20 @@ export function cancelBackground(key: string): void {
   if (r?.running) setRun(key, { ...r, running: false });
 }
 
+const subscribeToRuns = (listener: () => void) => {
+  runListeners.add(listener);
+  return () => void runListeners.delete(listener);
+};
+
 export const useBackgroundRun = (key: string): AiRun | undefined =>
+  useSyncExternalStore(subscribeToRuns, () => runs.get(key), () => runs.get(key));
+
+/** Subscribe to status without redrawing the review when answer text streams in. */
+export const useBackgroundRunning = (key: string): boolean =>
   useSyncExternalStore(
-    (l) => {
-      runListeners.add(l);
-      return () => void runListeners.delete(l);
-    },
-    () => runs.get(key),
-    () => runs.get(key),
+    subscribeToRuns,
+    () => runs.get(key)?.running ?? false,
+    () => false,
   );
 
 /** One streaming run at a time: start it, watch the text grow, stop it, and it stops with the screen. */
