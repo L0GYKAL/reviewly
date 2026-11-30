@@ -49,7 +49,7 @@ jobs:
 
       - name: Verify the fork source tree
         run: |
-          test "$(git diff --name-only b8746d91ba917077101f84f6e95f5aec9192c68a HEAD)" = .github/workflows/ci.yml
+          test "$(git diff --name-only f667933e1b8a33b1c486569acc69bad4c1a94747 HEAD)" = .github/workflows/ci.yml
 
       - name: Typecheck and test
         run: |
@@ -66,14 +66,14 @@ jobs:
         run: |
           mkdir -p install-artifact
           install -m 0755 src-tauri/target/release/reviewly install-artifact/reviewly
-          printf '%s\n' b8746d91ba917077101f84f6e95f5aec9192c68a > install-artifact/SOURCE_COMMIT
+          printf '%s\n' f667933e1b8a33b1c486569acc69bad4c1a94747 > install-artifact/SOURCE_COMMIT
           cd install-artifact
           sha256sum reviewly SOURCE_COMMIT > SHA256SUMS
 
       - name: Upload user install artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: reviewly-fedora-live-comments
+          name: reviewly-fedora-original-theme
           path: install-artifact/
           if-no-files-found: error
           retention-days: 7
