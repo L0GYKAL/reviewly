@@ -339,7 +339,7 @@ export function Diff({
   };
 
   return (
-    <div className={cn(!wrap && "overflow-x-auto scrollbar-thin")}>
+    <div className={cn("@container", !wrap && "overflow-x-auto scrollbar-thin")}>
       <table
         className={cn(
           "w-full border-collapse font-mono text-[12px] leading-[20px]",
@@ -841,7 +841,8 @@ function RowGroup({
       {children}
       <tr>
         <td colSpan={cols} className="bg-page px-3 py-2 font-sans">
-          {below}
+          {/* Keep annotations inside the pane even when unwrapped code widens the table. */}
+          <div className="max-w-[calc(100cqw-1.5rem)]">{below}</div>
         </td>
       </tr>
     </>
