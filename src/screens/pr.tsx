@@ -645,29 +645,6 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
     },
     [collectTargets, guided.setStep, view],
   );
-  // How many are still ahead of where you are, for the title bar.
-  const [ahead, setAhead] = useState<number | null>(null);
-  useEffect(() => {
-    const root = scrollRef.current;
-    if (!root || !pull || (view !== "files" && view !== "guided")) return;
-    let raf = 0;
-    const count = () => {
-      raf = 0;
-      const pos = root.scrollTop + LAND;
-      setAhead(collectTargets().filter((t) => t.top > pos + 2).length);
-    };
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(count);
-    };
-    const t = setTimeout(count, 300);
-    root.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      clearTimeout(t);
-      root.removeEventListener("scroll", onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [collectTargets, pull, view]);
-
   // n / p walk the changed blocks across files; u goes to the next file you haven't read.
   const stepHunk = useCallback((d: number) => {
     setView("files");
@@ -1363,14 +1340,6 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
           {reviewedFiles}/{files.length} files reviewed
         </span>
       ) : null}
-      {(view === "files" || view === "guided") && ahead ? (
-        <span
-          className="tnum text-[12.5px] text-ink-3"
-          title="space goes to the next thing that needs a look"
-        >
-          {ahead} to look at
-        </span>
-      ) : null}
       <span className="flex-1" />
       {branch || pull ? (
         <IconButton
@@ -1442,7 +1411,6 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       approvedPr,
       prKey,
       myReview?.state,
-      ahead,
       reviewedFiles,
       files.length,
       view,

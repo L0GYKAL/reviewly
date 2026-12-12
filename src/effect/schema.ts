@@ -20,6 +20,7 @@ export type Viewer = typeof Viewer.Type;
 
 export const AuthStatus = S.Struct({
   signed_in: S.Boolean,
+  offline: S.Boolean,
   viewer: S.NullOr(Viewer),
   host: S.String,
 });

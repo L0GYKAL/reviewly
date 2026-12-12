@@ -9,12 +9,13 @@ import { Tauri } from "../Tauri";
 export interface AuthState {
   readonly loading: boolean;
   readonly signedIn: boolean;
+  readonly offline: boolean;
   readonly viewer: S.Viewer | null;
   readonly host: string;
 }
 
 const listeners = new Set<() => void>();
-let state: AuthState = { loading: true, signedIn: false, viewer: null, host: "github.com" };
+let state: AuthState = { loading: true, signedIn: false, offline: false, viewer: null, host: "github.com" };
 export const authStore = {
   get: () => state,
   set: (next: AuthState) => {
@@ -58,27 +59,28 @@ export const AuthLive = Layer.effect(
     const t = yield* Tauri;
 
     const signedIn = (viewer: S.Viewer, host = authStore.get().host) =>
-      authStore.set({ loading: false, signedIn: true, viewer, host });
+      authStore.set({ loading: false, signedIn: true, offline: false, viewer, host });
 
     const prepareHost = (host: string) =>
-      Effect.promise(() => preparePrCacheForHost(host)).pipe(Effect.orElseSucceed(() => undefined));
+      Effect.tryPromise(() => preparePrCacheForHost(host)).pipe(Effect.orElseSucceed(() => undefined));
 
-    const bootstrap = t.invoke("auth_status", {}, S.AuthStatus).pipe(
-      Effect.map((s) => ({
-        loading: false,
-        signedIn: s.signed_in,
-        viewer: s.viewer,
-        host: s.host,
-      })),
-      Effect.orElseSucceed((): AuthState => ({
-        loading: false,
-        signedIn: false,
-        viewer: null,
-        host: "github.com",
-      })),
-      Effect.tap((s) => (s.signedIn ? prepareHost(s.host) : Effect.void)),
-      Effect.tap((s) => Effect.sync(() => authStore.set(s))),
-    );
+    const bootstrap = Effect.gen(function* () {
+      const before = authStore.get();
+      const next = yield* t.invoke("auth_status", {}, S.AuthStatus).pipe(
+        Effect.map((s): AuthState => ({
+          loading: false,
+          signedIn: s.signed_in,
+          offline: s.offline,
+          viewer: s.viewer ?? (s.offline && s.host === before.host ? before.viewer : null),
+          host: s.host,
+        })),
+        Effect.orElseSucceed((): AuthState => ({ ...before, loading: false, offline: true })),
+      );
+      if (authStore.get() !== before) return authStore.get();
+      if (next.signedIn && !next.offline) yield* prepareHost(next.host);
+      if (authStore.get() === before) authStore.set(next);
+      return authStore.get();
+    });
 
     const deviceStart = t.invoke("auth_device_start", {}, S.DeviceStart);
     const devicePoll = Effect.fn("Auth.devicePoll")(function* (
@@ -107,7 +109,7 @@ export const AuthLive = Layer.effect(
     const signOut = t.invoke("auth_sign_out", {}, S.Unit).pipe(
       Effect.tap(() =>
         Effect.sync(() =>
-          authStore.set({ loading: false, signedIn: false, viewer: null, host: state.host }),
+          authStore.set({ loading: false, signedIn: false, offline: false, viewer: null, host: state.host }),
         ),
       ),
       Effect.asVoid,
