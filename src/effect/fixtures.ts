@@ -1870,7 +1870,7 @@ const commands: Record<string, Handler> = {
       size: svg.length,
     };
   },
-  auth_status: () => ({ signed_in: true, viewer, host: "github.com" }),
+  auth_status: () => ({ signed_in: true, offline: false, viewer, host: "github.com" }),
   auth_gh_available: () => true,
   auth_device_start: () => ({
     user_code: "ABCD-1234",

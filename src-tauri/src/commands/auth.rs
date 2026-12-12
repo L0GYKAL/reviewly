@@ -11,41 +11,62 @@ use crate::state::AppState;
 #[derive(Debug, Serialize)]
 pub struct AuthStatus {
     pub signed_in: bool,
+    pub offline: bool,
     pub viewer: Option<github::Viewer>,
     pub host: String,
+}
+
+impl AuthStatus {
+    fn signed_out(host: String) -> Self {
+        Self {
+            signed_in: false,
+            offline: false,
+            viewer: None,
+            host,
+        }
+    }
+
+    fn from_probe(host: String, probe: AppResult<github::Viewer>) -> Self {
+        match probe {
+            Ok(viewer) => Self {
+                signed_in: true,
+                offline: false,
+                viewer: Some(viewer),
+                host,
+            },
+            Err(AppError::Upstream { status: 401, .. }) => Self::signed_out(host),
+            Err(error) => {
+                tracing::warn!("could not verify the saved GitHub session: {error}");
+                Self {
+                    signed_in: true,
+                    offline: true,
+                    viewer: None,
+                    host,
+                }
+            }
+        }
+    }
 }
 
 #[tauri::command]
 pub async fn auth_status(state: State<'_, AppState>) -> AppResult<AuthStatus> {
     let Some(credentials) = creds::load_credentials()? else {
-        return Ok(AuthStatus {
-            signed_in: false,
-            viewer: None,
-            host: state.github().host,
-        });
+        return Ok(AuthStatus::signed_out(state.github().host));
     };
     let instance = GitHubInstance::from_host(&credentials.host)?;
     state.set_github(instance.clone());
-    let token = credentials.token;
-    match github::viewer(&state, &token).await {
-        Ok(v) => Ok(AuthStatus {
-            signed_in: true,
-            viewer: Some(v),
-            host: instance.host,
-        }),
-        Err(e) => {
-            tracing::warn!("viewer probe failed, clearing creds: {e}");
-            // If the token is invalid (401), wipe it so the UI returns to onboarding.
-            if matches!(&e, crate::error::AppError::Upstream { status: 401, .. }) {
-                let _ = creds::delete_token();
-            }
-            Ok(AuthStatus {
-                signed_in: false,
-                viewer: None,
-                host: instance.host,
-            })
-        }
+    let status = AuthStatus::from_probe(
+        instance.host,
+        github::viewer(&state, &credentials.token).await,
+    );
+    if !status.signed_in
+        && creds::load_credentials()?.is_some_and(|current| {
+            current.host == credentials.host && current.token == credentials.token
+        })
+    {
+        let _ = creds::delete_token();
     }
+    Ok(status)
 }
 
 #[tauri::command]
@@ -147,4 +168,42 @@ pub async fn auth_use_token(
     creds::save_token(&instance.host, token)?;
     let _ = app.emit("auth:ready", &viewer);
     Ok(viewer)
+}
+
+#[cfg(test)]
+mod auth_status_tests {
+    use super::*;
+
+    #[test]
+    fn temporary_failures_preserve_the_saved_session() {
+        for status in [403, 429, 503] {
+            let result = AuthStatus::from_probe(
+                "github.example.com".into(),
+                Err(AppError::Upstream {
+                    status,
+                    body: String::new(),
+                }),
+            );
+
+            assert!(result.signed_in);
+            assert!(result.offline);
+            assert_eq!(result.host, "github.example.com");
+            assert!(result.viewer.is_none());
+        }
+    }
+
+    #[test]
+    fn rejected_credentials_require_sign_in() {
+        let result = AuthStatus::from_probe(
+            "github.com".into(),
+            Err(AppError::Upstream {
+                status: 401,
+                body: String::new(),
+            }),
+        );
+
+        assert!(!result.signed_in);
+        assert!(!result.offline);
+        assert!(result.viewer.is_none());
+    }
 }

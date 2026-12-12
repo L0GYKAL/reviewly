@@ -131,7 +131,7 @@ function MainShell() {
       mounted = false;
     };
   }, [navigate]);
-  useAuthBootstrap();
+  const { offline, checking, retry } = useAuthBootstrap();
   useBackendSettingsSync();
   usePrSync();
   useDockInboxBadge();
@@ -166,6 +166,14 @@ function MainShell() {
                   }))
             }
           />
+          {offline ? (
+            <div className="flex shrink-0 items-center justify-center gap-3 border-b border-hair bg-card px-4 py-1.5 text-[12px] text-ink-2">
+              <span role="status">Can’t verify the GitHub connection. Local work is available.</span>
+              <button type="button" className="rounded px-1 underline disabled:opacity-60" disabled={checking} onClick={retry}>
+                {checking ? "Checking…" : "Retry"}
+              </button>
+            </div>
+          ) : null}
           {!firstRun ? <ReviewTabs href={href} onSelect={() => setSettingsOrigin(null)} /> : null}
           <div className="app-workspace flex min-h-0 flex-1">
             {!firstRun && !mainNavigationHidden ? <Rail /> : null}
@@ -254,21 +262,47 @@ function useBackendSettingsSync() {
   }, [notificationReasons]);
 }
 
-/** Ask the backend who is signed in; the first run takes over until someone is. */
 function useAuthBootstrap() {
   const auth = useAuth();
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const inFlight = useRef(false);
+  const [checking, setChecking] = useState(false);
+  const retry = useCallback(() => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setChecking(true);
+    const wasOffline = authStore.get().offline;
+    void run(Effect.flatMap(Auth, (a) => a.bootstrap)).then((next) => {
+      if (wasOffline && next.signedIn && !next.offline) void queryClient.invalidateQueries();
+    }).finally(() => {
+      inFlight.current = false;
+      setChecking(false);
+    });
+  }, [queryClient]);
   useEffect(() => {
-    void run(Effect.flatMap(Auth, (a) => a.bootstrap));
+    retry();
     void run(Effect.flatMap(Teams, (teams) => teams.bootstrap));
-  }, []);
+  }, [retry]);
+  useEffect(() => {
+    if (!auth.offline) return;
+    window.addEventListener("online", retry);
+    const timer = window.setInterval(() => {
+      if (navigator.onLine) retry();
+    }, 60_000);
+    return () => {
+      window.removeEventListener("online", retry);
+      window.clearInterval(timer);
+    };
+  }, [auth.offline, retry]);
   useEffect(() => {
     if (auth.loading) return;
-    if (!auth.signedIn && pathname !== "/first-run") void navigate({ to: "/first-run" });
+    if (!auth.signedIn && !auth.offline && pathname !== "/first-run") void navigate({ to: "/first-run" });
     if (auth.signedIn && pathname === "/first-run" && !onboarding.get())
       void navigate({ to: "/inbox" });
-  }, [auth.loading, auth.signedIn, pathname, navigate]);
+  }, [auth.loading, auth.signedIn, auth.offline, pathname, navigate]);
+  return { offline: auth.offline, checking, retry };
 }
 
 /** The Rust workers talk; the cache listens. One subscription per event, for the window's life. */
@@ -330,13 +364,13 @@ function useBackendEvents() {
           ),
           Stream.runForEach(t.events("auth:ready", Viewer), (viewer) =>
             Effect.sync(() => {
-              authStore.set({ ...authStore.get(), loading: false, signedIn: true, viewer });
+              authStore.set({ ...authStore.get(), loading: false, signedIn: true, offline: false, viewer });
               void qc.invalidateQueries();
             }),
           ),
           Stream.runForEach(t.events("auth:signed_out", Schema.Unknown), () =>
             Effect.sync(() => {
-              authStore.set({ ...authStore.get(), loading: false, signedIn: false, viewer: null });
+              authStore.set({ ...authStore.get(), loading: false, signedIn: false, offline: false, viewer: null });
               qc.clear();
               clearHomeCache();
               clearInboxCache();

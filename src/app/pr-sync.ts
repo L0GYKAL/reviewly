@@ -9,23 +9,24 @@ import { useEffect } from "react";
 export function usePrSync(): void {
   const queryClient = useQueryClient();
   const auth = useAuth();
+  const connected = auth.signedIn && !auth.offline;
   const watched = usePrefs((prefs) => prefs.watchedRepos);
 
   useEffect(() => {
-    if (!hasBackend() || !auth.signedIn || !watched.length) return;
+    if (!hasBackend() || !connected || !watched.length) return;
     // A persisted watermark makes this incremental after the first launch.
     void syncPrs(queryClient, watched);
-  }, [auth.signedIn, queryClient, watched]);
+  }, [connected, queryClient, watched]);
 
   useEffect(() => {
-    if (!hasBackend() || !auth.signedIn || !watched.length) return;
+    if (!hasBackend() || !connected || !watched.length) return;
     const onFocus = () => void syncPrs(queryClient, watched);
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [auth.signedIn, queryClient, watched]);
+  }, [connected, queryClient, watched]);
 
   useEffect(() => {
-    if (!hasBackend() || !auth.signedIn || !watched.length) return;
+    if (!hasBackend() || !connected || !watched.length) return;
     let passes = 0;
     const timer = window.setInterval(() => {
       passes += 1;
@@ -33,5 +34,5 @@ export function usePrSync(): void {
       void syncPrs(queryClient, watched, passes % 40 === 0);
     }, 90_000);
     return () => window.clearInterval(timer);
-  }, [auth.signedIn, queryClient, watched]);
+  }, [connected, queryClient, watched]);
 }
