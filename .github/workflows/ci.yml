@@ -49,7 +49,7 @@ jobs:
 
       - name: Verify the fork source tree
         run: |
-          test "$(git diff --name-only cd237733eefb62f2fde4a24c25aa3d40d1ac54d9 HEAD)" = .github/workflows/ci.yml
+          test "$(git diff --name-only b165f4088c16433f35623d0841f02004ecda93b4 HEAD)" = .github/workflows/ci.yml
 
       - name: Typecheck and test
         run: |
@@ -62,18 +62,21 @@ jobs:
       - name: Test branch comparison against moving Git refs
         run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib branch_review_tests
 
+      - name: Test offline authentication
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml --lib auth_status_tests
+
       - name: Record build source and checksums
         run: |
           mkdir -p install-artifact
           install -m 0755 src-tauri/target/release/reviewly install-artifact/reviewly
-          printf '%s\n' cd237733eefb62f2fde4a24c25aa3d40d1ac54d9 > install-artifact/SOURCE_COMMIT
+          printf '%s\n' b165f4088c16433f35623d0841f02004ecda93b4 > install-artifact/SOURCE_COMMIT
           cd install-artifact
           sha256sum reviewly SOURCE_COMMIT > SHA256SUMS
 
       - name: Upload user install artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: reviewly-fedora-wrap-review-comments
+          name: reviewly-fedora-offline-startup
           path: install-artifact/
           if-no-files-found: error
           retention-days: 7
