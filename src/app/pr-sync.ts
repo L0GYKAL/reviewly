@@ -1,3 +1,4 @@
+import { useOnline } from "@/app/online";
 import { hasBackend } from "@/effect/Tauri";
 import { useAuth } from "@/effect/services/Auth";
 import { usePrefs } from "@/effect/services/Prefs";
@@ -9,7 +10,8 @@ import { useEffect } from "react";
 export function usePrSync(): void {
   const queryClient = useQueryClient();
   const auth = useAuth();
-  const connected = auth.signedIn && !auth.offline;
+  const online = useOnline();
+  const connected = auth.signedIn && !auth.offline && online;
   const watched = usePrefs((prefs) => prefs.watchedRepos);
 
   useEffect(() => {

@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -11,8 +12,7 @@ use crate::error::{AppError, AppResult};
 use crate::github_instance::GitHubInstance;
 use crate::state::AppState;
 
-const MAX_REVIEWS: usize = 40;
-const MAX_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_REVIEW_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Deserialize, Serialize)]
 pub struct ReviewDiff {
@@ -43,37 +43,15 @@ fn snapshot_path(
 }
 
 fn write_snapshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if bytes.len() as u64 > MAX_BYTES {
+    if bytes.len() as u64 > MAX_REVIEW_BYTES {
         return Err(io::Error::other("review is larger than the offline cache"));
     }
-    static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _write = WRITES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let directory = path.parent().expect("review cache directory");
     fs::create_dir_all(directory)?;
     let mut draft = tempfile::NamedTempFile::new_in(directory)?;
     draft.write_all(bytes)?;
     draft.as_file().sync_all()?;
     draft.persist(path)?;
-    let mut entries: Vec<_> = fs::read_dir(directory)?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            let metadata = entry.metadata().ok()?;
-            (metadata.is_file() && path.extension().is_some_and(|ext| ext == "json"))
-                .then(|| (metadata.modified().ok(), metadata.len(), path))
-        })
-        .collect();
-    entries.sort_unstable_by(|left, right| right.0.cmp(&left.0));
-    let mut bytes_kept = 0;
-    for (index, (_, size, candidate)) in entries.into_iter().enumerate() {
-        if index < MAX_REVIEWS && bytes_kept + size <= MAX_BYTES {
-            bytes_kept += size;
-        } else {
-            let _ = fs::remove_file(candidate);
-        }
-    }
     Ok(())
 }
 
@@ -124,6 +102,88 @@ pub async fn gh_cached_review_diff(
     .map_err(|error| AppError::Other(format!("read offline review cache: {error}")))?
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfflineReviewTarget {
+    owner: String,
+    repo: String,
+    number: u64,
+    updated_at: DateTime<Utc>,
+    head: Option<String>,
+    base: Option<String>,
+}
+
+impl OfflineReviewTarget {
+    fn covered_by(&self, pull: &PullDetail) -> bool {
+        pull.updated_at > self.updated_at
+            || (pull.updated_at == self.updated_at
+                && self.head.as_deref().is_none_or(|sha| pull.head.sha == sha)
+                && self.base.as_deref().is_none_or(|sha| pull.base.sha == sha))
+    }
+}
+
+fn same_revision(left: &PullDetail, right: &PullDetail) -> bool {
+    left.head.sha == right.head.sha && left.base.sha == right.base.sha
+}
+
+async fn fetch_review(
+    state: &AppState,
+    credentials: &StoredCredentials,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    cached: Option<ReviewDiff>,
+) -> AppResult<ReviewDiff> {
+    let instance = GitHubInstance::from_host(&credentials.host)?;
+    let api = &instance.api_url;
+    let token = &credentials.token;
+    let before = github::get_pull_at(state, api, token, owner, repo, number).await?;
+    if let Some(review) = cached.filter(|review| same_revision(&review.pull, &before)) {
+        return Ok(ReviewDiff {
+            pull: before,
+            files: review.files,
+        });
+    }
+    let files = github::list_pull_files_at(state, api, token, owner, repo, number).await?;
+    let pull = github::get_pull_at(state, api, token, owner, repo, number).await?;
+    if !same_revision(&before, &pull) {
+        return Err(AppError::Other(
+            "The pull request changed while loading its diff. Refresh and try again.".into(),
+        ));
+    }
+    Ok(ReviewDiff { pull, files })
+}
+
+fn read_review(path: &Path) -> Option<ReviewDiff> {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+async fn save_review(path: PathBuf, review: ReviewDiff) -> AppResult<(ReviewDiff, AppResult<()>)> {
+    tokio::task::spawn_blocking(move || {
+        // Foreground and background writers share these files. Preserve any
+        // newer snapshot that arrived since this request started.
+        static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _write = WRITES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let result = (|| {
+            if read_review(&path)
+                .is_some_and(|previous| previous.pull.updated_at > review.pull.updated_at)
+            {
+                return Ok(());
+            }
+            let bytes = serde_json::to_vec(&review)?;
+            write_snapshot(&path, &bytes)?;
+            Ok::<_, AppError>(())
+        })();
+        (review, result)
+    })
+    .await
+    .map_err(|error| AppError::Other(format!("save offline review: {error}")))
+}
+
 #[tauri::command]
 pub async fn gh_review_diff(
     app: AppHandle,
@@ -133,39 +193,107 @@ pub async fn gh_review_diff(
     number: u64,
 ) -> AppResult<ReviewDiff> {
     let credentials = creds::load_credentials()?.ok_or(AppError::NotSignedIn)?;
-    let instance = GitHubInstance::from_host(&credentials.host)?;
-    let api = &instance.api_url;
-    let before =
-        github::get_pull_at(&state, api, &credentials.token, &owner, &repo, number).await?;
-    let files =
-        github::list_pull_files_at(&state, api, &credentials.token, &owner, &repo, number).await?;
-    let pull = github::get_pull_at(&state, api, &credentials.token, &owner, &repo, number).await?;
-    if before.head.sha != pull.head.sha || before.base.sha != pull.base.sha {
-        return Err(AppError::Other(
-            "The pull request changed while loading its diff. Refresh and try again.".into(),
-        ));
-    }
-    let review = ReviewDiff { pull, files };
-    if let Ok(path) = cache_path(&app, &credentials, &owner, &repo, number) {
-        let cache = tokio::task::spawn_blocking(move || {
-            let bytes = serde_json::to_vec(&review).map_err(AppError::from)?;
-            let result = write_snapshot(&path, &bytes);
-            Ok::<_, AppError>((review, result))
-        })
-        .await
-        .map_err(|error| AppError::Other(format!("save offline review: {error}")))?;
-        let (review, result) = cache?;
-        if let Err(error) = result {
-            tracing::warn!("could not save review for offline use: {error}");
-        }
+    let review = fetch_review(&state, &credentials, &owner, &repo, number, None).await?;
+    let Ok(path) = cache_path(&app, &credentials, &owner, &repo, number) else {
         return Ok(review);
+    };
+    let (review, result) = save_review(path, review).await?;
+    if let Err(error) = result {
+        tracing::warn!("could not save review for offline use: {error}");
     }
     Ok(review)
+}
+
+#[tauri::command]
+pub async fn gh_refresh_review_cache(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    host: String,
+    review: OfflineReviewTarget,
+) -> AppResult<&'static str> {
+    let Some(credentials) = creds::load_credentials()? else {
+        return Ok("paused");
+    };
+    let instance = GitHubInstance::from_host(&credentials.host)?;
+    if !instance.host.eq_ignore_ascii_case(&host) {
+        return Ok("paused");
+    }
+    let path = cache_path(
+        &app,
+        &credentials,
+        &review.owner,
+        &review.repo,
+        review.number,
+    )?;
+    let read_path = path.clone();
+    let cached = tokio::task::spawn_blocking(move || read_review(&read_path))
+        .await
+        .map_err(|error| AppError::Other(format!("read offline review: {error}")))?;
+    if cached
+        .as_ref()
+        .is_some_and(|entry| review.covered_by(&entry.pull))
+    {
+        return Ok("current");
+    }
+    let snapshot = match fetch_review(
+        &state,
+        &credentials,
+        &review.owner,
+        &review.repo,
+        review.number,
+        cached,
+    )
+    .await
+    {
+        Ok(snapshot) => snapshot,
+        Err(AppError::Http(error)) if error.is_connect() || error.is_timeout() => {
+            return Ok("paused")
+        }
+        Err(AppError::Upstream {
+            status: 401 | 429, ..
+        }) => return Ok("paused"),
+        Err(AppError::Upstream { status: 403, body })
+            if body.to_ascii_lowercase().contains("rate limit") =>
+        {
+            return Ok("paused")
+        }
+        Err(AppError::Upstream {
+            status: 403 | 404 | 410 | 422 | 451,
+            ..
+        }) => return Ok("unavailable"),
+        Err(_) => return Ok("retry"),
+    };
+    if !review.covered_by(&snapshot.pull) {
+        return Ok("retry");
+    }
+    let (_, result) = save_review(path, snapshot).await?;
+    result?;
+    Ok("saved")
 }
 
 #[cfg(test)]
 mod review_cache_tests {
     use super::*;
+
+    #[test]
+    fn syncing_a_repository_keeps_more_than_forty_reviews() {
+        let directory = tempfile::tempdir().unwrap();
+        let payload = br#"{"files":[]}"#;
+        for number in 1..=45 {
+            let path = snapshot_path(
+                directory.path(),
+                "github.com",
+                "token",
+                "org",
+                "repo",
+                number,
+            );
+            write_snapshot(&path, payload).unwrap();
+        }
+        let first = snapshot_path(directory.path(), "github.com", "token", "org", "repo", 1);
+        assert_eq!(fs::read(first).unwrap(), payload);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 45);
+    }
 
     #[test]
     fn cached_diff_survives_reopening_and_is_scoped_to_the_saved_credential() {

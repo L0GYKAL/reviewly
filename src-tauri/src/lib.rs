@@ -363,6 +363,7 @@ pub fn run() {
             commands::pulls::gh_list_pull_files,
             commands::review_cache::gh_cached_review_diff,
             commands::review_cache::gh_review_diff,
+            commands::review_cache::gh_refresh_review_cache,
             commands::pulls::gh_list_commits,
             commands::pulls::gh_list_checks,
             commands::pulls::gh_check_annotations,
