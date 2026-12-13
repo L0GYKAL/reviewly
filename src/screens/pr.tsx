@@ -148,13 +148,18 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       await branch.refresh();
       return;
     }
+    if (pr.offline) {
+      toast.say("Connect to GitHub to refresh this pull request");
+      return;
+    }
     if (refreshingPull) return;
     setRefreshingPull(true);
     try {
       const queryKey = ["pull", ref.owner, ref.repo, ref.number];
-      const isDiffQuery = (key: readonly unknown[]) => key[4] === "detail" || key[4] === "files";
+      const isDiffQuery = (key: readonly unknown[]) => ["detail", "files", "snapshot"].includes(String(key[4]));
       await qc.cancelQueries({ queryKey, predicate: (query) => isDiffQuery(query.queryKey) });
       const { pull, files, revision } = await currentPullDiff(ref, { requireOpen: false });
+      qc.setQueryData(pullKey(ref, "snapshot"), { pull, files });
       qc.setQueryData(pullKey(ref, "detail"), pull);
       qc.setQueryData(pullKey(ref, "files"), files);
       qc.setQueryData(pullKey(ref, "latest-revision"), revision);
@@ -167,7 +172,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
     } finally {
       setRefreshingPull(false);
     }
-  }, [branch?.refresh, qc, ref, refreshingPull]);
+  }, [branch?.refresh, pr.offline, qc, ref, refreshingPull]);
   const refreshingReview = branch?.refreshing ?? refreshingPull;
   const updateAvailable = branch?.updateAvailable ?? pr.updateAvailable;
   const inbox = usePullRequestInbox();
@@ -1419,6 +1424,25 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
     ],
   );
 
+  if (!branch && (pr.offlineMissing || (pr.offline && !auth.loading && !auth.signedIn))) {
+    return (
+      <div className="m-auto max-w-md p-4 text-center">
+        <p className="text-[13px] text-ink">No offline copy of pull request #{ref.number} is available.</p>
+        <p className="mt-1 text-[12.5px] text-ink-3">
+          Open this pull request once with a connection to save its diff for offline review.
+        </p>
+        {!APP_STORE ? (
+          <Button variant="ghost" size="sm" className="mt-3" onClick={() => void navigate({
+            to: githubClone ? "/local/$id/review" : "/local",
+            params: githubClone ? { id: toLocalId(githubClone) } : {},
+            search: {},
+          })}>
+            {githubClone ? "Compare local branches" : "Local repositories"}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
   const loadError = branch ? branch.error : pr.error;
   if (loadError) {
     return (
@@ -2057,6 +2081,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       {composeReview ? (
         <SubmitDialog
           local={!!branch}
+          offline={!branch && pr.offline}
           open={submit.open}
           event={submit.event}
           body={review.body}

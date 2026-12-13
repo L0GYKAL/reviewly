@@ -369,6 +369,9 @@ export const PullFile = S.Struct({
 });
 export type PullFile = typeof PullFile.Type;
 
+export const PullReviewDiff = S.Struct({ pull: PullDetail, files: S.Array(PullFile) });
+export type PullReviewDiff = typeof PullReviewDiff.Type;
+
 export const LocalBranchReviewRefs = S.Struct({
   current: S.String,
   defaultBase: S.NullOr(S.String),

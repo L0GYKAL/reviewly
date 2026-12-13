@@ -1,3 +1,5 @@
+import { useOnline } from "@/app/online";
+import { useAuth } from "@/effect/services/Auth";
 import { run } from "@/effect/runtime";
 import type * as S from "@/effect/schema";
 import { GitHub, type PrRef } from "@/effect/services/GitHub";
@@ -62,17 +64,27 @@ export const pullKey = (ref: PrRef, name: string) =>
 export const isReviewablePull = (pull: Pick<S.PullDetail, "state" | "merged"> | null | undefined) =>
   Boolean(pull && pull.state === "open" && pull.merged !== true);
 
+/** Both query consumers share one consistent snapshot of the base and head. */
+function loadReviewDiff(client: QueryClient, ref: PrRef) {
+  return client.fetchQuery({
+    queryKey: pullKey(ref, "snapshot"),
+    queryFn: () => run(Effect.flatMap(GitHub, (github) => github.reviewDiff(ref))),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
 /** The PR's detail and files into the cache ahead of time, under the keys the page reads. */
 export function prefetchPull(qc: QueryClient, ref: PrRef) {
   return Promise.all([
     qc.prefetchQuery({
       queryKey: pullKey(ref, "detail"),
-      queryFn: () => run(Effect.flatMap(GitHub, (g) => g.pull(ref))),
+      queryFn: async () => (await loadReviewDiff(qc, ref)).pull,
       staleTime: 60_000,
     }),
     qc.prefetchQuery({
       queryKey: pullKey(ref, "files"),
-      queryFn: () => run(Effect.flatMap(GitHub, (g) => g.files(ref))),
+      queryFn: async () => (await loadReviewDiff(qc, ref)).files,
       staleTime: 60_000,
     }),
   ]);
@@ -91,35 +103,46 @@ const retainDiffOnFocus = { refetchOnWindowFocus: false, refetchOnReconnect: fal
 
 /** Everything the PR page reads, as parallel queries. The page draws what has arrived. */
 export function usePullRequest(ref: PrRef, enabled = true) {
-  const key = (name: string) => ["pull", ref.owner, ref.repo, ref.number, name] as const;
+  const key = (name: string) => pullKey(ref, name);
+  const qc = useQueryClient();
+  const auth = useAuth();
+  const online = useOnline();
+  const connected = enabled && online && !auth.offline;
+  const cached = useQuery({
+    queryKey: ["offline-review", auth.host, ref.owner, ref.repo, ref.number],
+    queryFn: () => run(Effect.flatMap(GitHub, (github) => github.cachedReviewDiff(ref))),
+    enabled,
+    networkMode: "always",
+    retry: false,
+  });
   const gh =
     <A>(f: (g: typeof GitHub.Service) => Effect.Effect<A, unknown, GitHub>) =>
     () =>
       run(Effect.flatMap(GitHub, f));
   const [pull, files, reviewComments, reviewThreads, reviews, issueComments, commits] = useQueries({
     queries: [
-      { queryKey: key("detail"), queryFn: gh((g) => g.pull(ref)), staleTime: 60_000, enabled, ...retainDiffOnFocus },
-      { queryKey: key("files"), queryFn: gh((g) => g.files(ref)), staleTime: 60_000, enabled, ...retainDiffOnFocus },
+      { queryKey: key("detail"), queryFn: async () => (await loadReviewDiff(qc, ref)).pull, staleTime: 60_000, enabled: connected, ...retainDiffOnFocus },
+      { queryKey: key("files"), queryFn: async () => (await loadReviewDiff(qc, ref)).files, staleTime: 60_000, enabled: connected, ...retainDiffOnFocus },
       {
         queryKey: key("review-comments"),
         queryFn: gh((g) => g.reviewComments(ref)),
         ...conversationRefresh,
-        enabled,
+        enabled: connected,
       },
       {
         queryKey: key("review-threads"),
         queryFn: gh((g) => g.reviewThreads(ref)),
         ...conversationRefresh,
-        enabled,
+        enabled: connected,
       },
-      { queryKey: key("reviews"), queryFn: gh((g) => g.reviews(ref)), ...conversationRefresh, enabled },
+      { queryKey: key("reviews"), queryFn: gh((g) => g.reviews(ref)), ...conversationRefresh, enabled: connected },
       {
         queryKey: key("issue-comments"),
         queryFn: gh((g) => g.issueComments(ref)),
         ...conversationRefresh,
-        enabled,
+        enabled: connected,
       },
-      { queryKey: key("commits"), queryFn: gh((g) => g.commits(ref)), staleTime: 120_000, enabled },
+      { queryKey: key("commits"), queryFn: gh((g) => g.commits(ref)), staleTime: 120_000, enabled: connected },
     ],
   });
   const sha = pull.data?.head.sha;
@@ -129,7 +152,7 @@ export function usePullRequest(ref: PrRef, enabled = true) {
       head: value.head.sha,
       base: value.base.sha,
     })))),
-    enabled: enabled && !!pull.data && !!files.data,
+    enabled: connected && !!pull.data && !!files.data,
     retry: false,
     staleTime: reviewUpdateInterval,
     refetchOnWindowFocus: true,
@@ -140,7 +163,7 @@ export function usePullRequest(ref: PrRef, enabled = true) {
   const checks = useQuery<S.CheckRuns>({
     queryKey: key(`checks:${sha ?? ""}`),
     queryFn: gh((g) => g.checks(ref.owner, ref.repo, sha ?? "")),
-    enabled: enabled && !!sha,
+    enabled: connected && !!sha,
     staleTime: 10_000,
     // Running CI is a live surface. Poll quickly while work is in flight, then
     // stop completely as soon as the head commit settles.
@@ -153,21 +176,24 @@ export function usePullRequest(ref: PrRef, enabled = true) {
     () => buildThreads(reviewComments.data ?? [], reviewThreads.data ?? []),
     [reviewComments.data, reviewThreads.data],
   );
-  const qc = useQueryClient();
   const refresh = useCallback(
     () => qc.invalidateQueries({ queryKey: ["pull", ref.owner, ref.repo, ref.number] }),
     [qc, ref.owner, ref.repo, ref.number],
   );
+  const savedDiff = enabled && !(pull.data && files.data) ? cached.data : null;
+  const hasDiff = Boolean(savedDiff || (pull.data && files.data));
   return {
-    pull,
-    files,
+    pull: savedDiff ? { ...pull, data: savedDiff.pull } : pull,
+    files: savedDiff ? { ...files, data: savedDiff.files } : files,
     reviews,
     issueComments,
     commits,
     checks,
     threads,
-    loading: pull.isLoading || files.isLoading,
-    error: pull.error ?? files.error,
+    loading: !hasDiff && (cached.isLoading || pull.isLoading || files.isLoading),
+    error: !hasDiff && !cached.isLoading ? pull.error ?? files.error : null,
+    offline: !online || auth.offline,
+    offlineMissing: enabled && !connected && !cached.isPending && !hasDiff,
     updateAvailable,
     refresh,
   };

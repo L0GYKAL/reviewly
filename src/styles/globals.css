@@ -247,10 +247,6 @@
     -moz-osx-font-smoothing: grayscale;
     color: var(--ink);
     background: var(--void);
-    /* WKWebView makes everything selectable by default; the chrome opts out and
-       real content (diffs, comments, descriptions) opts back in with .selectable. */
-    user-select: none;
-    -webkit-user-select: none;
     overflow: hidden;
   }
 

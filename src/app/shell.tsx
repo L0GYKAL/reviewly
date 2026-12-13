@@ -298,7 +298,10 @@ function useAuthBootstrap() {
   }, [auth.offline, retry]);
   useEffect(() => {
     if (auth.loading) return;
-    if (!auth.signedIn && !auth.offline && pathname !== "/first-run") void navigate({ to: "/first-run" });
+    if (!auth.signedIn && !auth.offline && pathname !== "/first-run" &&
+        pathname !== "/local" && !pathname.startsWith("/local/")) {
+      void navigate({ to: "/first-run" });
+    }
     if (auth.signedIn && pathname === "/first-run" && !onboarding.get())
       void navigate({ to: "/inbox" });
   }, [auth.loading, auth.signedIn, auth.offline, pathname, navigate]);

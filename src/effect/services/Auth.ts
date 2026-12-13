@@ -66,7 +66,7 @@ export const AuthLive = Layer.effect(
 
     const bootstrap = Effect.gen(function* () {
       const before = authStore.get();
-      const next = yield* t.invoke("auth_status", {}, S.AuthStatus).pipe(
+      const next = yield* t.invoke("auth_status", { networkAvailable: globalThis.navigator?.onLine }, S.AuthStatus).pipe(
         Effect.map((s): AuthState => ({
           loading: false,
           signedIn: s.signed_in,

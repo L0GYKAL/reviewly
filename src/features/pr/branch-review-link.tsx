@@ -21,17 +21,11 @@ type Candidate = { ref: PrRef; pull: BranchReviewPull };
 
 /** Fetch an internally consistent snapshot and fail before using files for a moving pull request. */
 export async function currentPullDiff(ref: PrRef, { requireOpen = true } = {}) {
-  return run(Effect.gen(function* () {
-    const github = yield* GitHub;
-    const before = yield* github.pull(ref);
-    const files = yield* github.files(ref);
-    const after = yield* github.pull(ref);
-    if ((requireOpen && !isReviewablePull(after)) ||
-        before.head.sha !== after.head.sha || before.base.sha !== after.base.sha) {
-      throw new Error("The pull request changed while loading its diff. Refresh the review and try again.");
-    }
-    return { pull: after, files, revision: { head: after.head.sha, base: after.base.sha } };
-  }));
+  const { pull, files } = await run(Effect.flatMap(GitHub, (github) => github.reviewDiff(ref)));
+  if (requireOpen && !isReviewablePull(pull)) {
+    throw new Error("This pull request is no longer open.");
+  }
+  return { pull, files, revision: { head: pull.head.sha, base: pull.base.sha } };
 }
 
 export function BranchReviewLink({ branchKey, head, base, remotes, files }: {
@@ -101,6 +95,7 @@ export function BranchReviewLink({ branchKey, head, base, remotes, files }: {
       }
       if (authStore.get().host !== auth.host) throw new Error("GitHub host changed. Find matching pull requests again.");
       transferBranchReview(branchKey, { ...ref, host: auth.host }, files, target.files, target.revision);
+      queryClient.setQueryData(pullKey(ref, "snapshot"), { pull: target.pull, files: target.files });
       queryClient.setQueryData(pullKey(ref, "detail"), target.pull);
       queryClient.setQueryData(pullKey(ref, "files"), target.files);
       await navigate({

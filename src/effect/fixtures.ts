@@ -1917,6 +1917,8 @@ const commands: Record<string, Handler> = {
     : [],
   gh_get_pull: () => ({ ...pull, ...pullPatch }),
   gh_list_pull_files: () => files,
+  gh_review_diff: () => ({ pull: { ...pull, ...pullPatch }, files }),
+  gh_cached_review_diff: () => null,
   gh_list_review_comments: () => reviewComments,
   gh_list_review_threads: () => reviewThreads,
   gh_list_reviews: () => reviews,

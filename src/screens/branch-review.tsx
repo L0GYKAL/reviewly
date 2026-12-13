@@ -1,3 +1,4 @@
+import { useOnline } from "@/app/online";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Effect } from "effect";
@@ -27,6 +28,8 @@ export function BranchReviewScreen() {
   const path = fromLocalId(id);
   const navigate = useNavigate();
   const auth = useAuth();
+  const online = useOnline();
+  const canFetch = online && !auth.offline;
   const queryClient = useQueryClient();
   const refs = useEffectQuery(
     ["branch-review-refs", path],
@@ -47,7 +50,7 @@ export function BranchReviewScreen() {
       return Effect.flatMap(GitHub, (github) => github.branchPickerPulls(owner, repo))
         .pipe(Effect.orElseSucceed(() => []));
     }, { concurrency: 3 }).pipe(Effect.map((pulls) => pulls.flat())),
-    { enabled: auth.signedIn && remoteRepos.length > 0, staleTime: 300_000 },
+    { enabled: canFetch && auth.signedIn && remoteRepos.length > 0, staleTime: 300_000 },
   );
   const { headOptions, pullTitles, unfetchedRefs } = useMemo(() => {
     const localRefs = refs.data?.refs ?? [];
@@ -107,7 +110,7 @@ export function BranchReviewScreen() {
     ["branch-review-origin", path, selectedHead, selectedBase],
     Effect.flatMap(Git, (g) => g.branchReviewFetchOrigin(path, selectedHead, selectedBase).pipe(Effect.as(true))),
     {
-      enabled: comparing && !!compare.data && tracksOrigin,
+      enabled: canFetch && comparing && !!compare.data && tracksOrigin,
       retry: false,
       refetchInterval: ({ state }) => state.status === "error" ? 60_000 : 15_000,
       staleTime: 15_000,
@@ -117,8 +120,9 @@ export function BranchReviewScreen() {
   const updateAvailable = !!(compare.data && latest.data &&
     (compare.data.headSha !== latest.data.headSha || compare.data.baseSha !== latest.data.baseSha));
   const { mutateAsync, isPending, error: refreshError, variables } = useMutation({
+    networkMode: "always",
     mutationFn: async ([, repoPath, headRef, baseRef]: ReturnType<typeof reviewQueryKey>) => {
-      if (tracksOrigin) await fetchOrigin({ cancelRefetch: false });
+      if (canFetch && tracksOrigin) await fetchOrigin({ cancelRefetch: false });
       return run(Effect.flatMap(Git, (git) => git.branchReview(repoPath, headRef, baseRef)));
     },
     onSuccess: (data, queryKey) => {
@@ -188,6 +192,10 @@ export function BranchReviewScreen() {
         event.preventDefault();
         if (!canCompare || fetchingBranch || compare.isFetching || refreshing) return;
         if (unfetchedRefs.has(head)) {
+          if (!canFetch) {
+            toast.say("Connect to fetch this branch from origin");
+            return;
+          }
           fetchBranch({ head, base }, { onSuccess: (_, selection) => void reviewBranch(selection.head, selection.base) });
         } else if (head === selectedHead && base === selectedBase) void refresh();
         else void reviewBranch(head, base);

@@ -68,6 +68,7 @@ export function SubmitDialog({
   onPlaceDraft,
   onCopyDrafts,
   local = false,
+  offline = false,
   confirm,
   body,
   onBodyChange,
@@ -87,6 +88,7 @@ export function SubmitDialog({
   onPlaceDraft?: (key: string) => void;
   onCopyDrafts?: () => void;
   local?: boolean;
+  offline?: boolean;
   /** A draft in the list, clicked: the read scrolls to its line. */
   onJumpDraft?: (d: Draft) => void;
   /** Settings: one more step before anything goes up. */
@@ -96,7 +98,7 @@ export function SubmitDialog({
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set());
   const [editing, setEditing] = useState<string | null>(null);
   const selected = new Set(drafts.filter((draft) => !draft.needsPlacement && !excluded.has(draft.key)).map((draft) => draft.key));
-  const canSend = !local && (event !== "COMMENT" || body.trim().length > 0 || selected.size > 0);
+  const canSend = !local && !offline && (event !== "COMMENT" || body.trim().length > 0 || selected.size > 0);
   const [asking, setAsking] = useState(false);
   const send = () => {
     if (!canSend || busy) return;
@@ -111,7 +113,9 @@ export function SubmitDialog({
           <DialogDescription className="text-[12.5px] text-ink-3">
             {local
               ? "Your summary and inline comments are saved on this device."
-              : selected.size
+              : offline
+                ? "Your draft is saved on this device. Connect to GitHub to send your review."
+                : selected.size
                 ? `${selected.size} selected draft comment${selected.size === 1 ? "" : "s"} will be sent with your review.`
                 : "No inline comments selected."}
           </DialogDescription>
