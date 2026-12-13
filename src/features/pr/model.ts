@@ -1,11 +1,12 @@
 import { useOnline } from "@/app/online";
+import { syncOfflineReviews } from "@/lib/offline-review-sync";
 import { useAuth } from "@/effect/services/Auth";
 import { run } from "@/effect/runtime";
 import type * as S from "@/effect/schema";
 import { GitHub, type PrRef } from "@/effect/services/GitHub";
 import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Effect } from "effect";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
 /** A review thread as the page shows it: the comments in order, resolved or not, and the node id to resolve it. */
 export interface Thread {
@@ -113,8 +114,14 @@ export function usePullRequest(ref: PrRef, enabled = true) {
     queryFn: () => run(Effect.flatMap(GitHub, (github) => github.cachedReviewDiff(ref))),
     enabled,
     networkMode: "always",
+    refetchOnMount: "always",
     retry: false,
   });
+  const offline = !online || auth.offline;
+  const refetchCache = cached.refetch;
+  useEffect(() => {
+    if (enabled && offline) void refetchCache({ cancelRefetch: false });
+  }, [enabled, offline, refetchCache]);
   const gh =
     <A>(f: (g: typeof GitHub.Service) => Effect.Effect<A, unknown, GitHub>) =>
     () =>
@@ -148,10 +155,12 @@ export function usePullRequest(ref: PrRef, enabled = true) {
   const sha = pull.data?.head.sha;
   const latest = useQuery<{ head: string; base: string }>({
     queryKey: key("latest-revision"),
-    queryFn: gh((g) => g.pull(ref).pipe(Effect.map((value) => ({
-      head: value.head.sha,
-      base: value.base.sha,
-    })))),
+    queryFn: gh((g) => g.pull(ref).pipe(Effect.map((value) => {
+      const head = value.head.sha;
+      const base = value.base.sha;
+      syncOfflineReviews([{ ...ref, head, base, updatedAt: value.updated_at }], true);
+      return { head, base };
+    }))),
     enabled: connected && !!pull.data && !!files.data,
     retry: false,
     staleTime: reviewUpdateInterval,
@@ -180,7 +189,10 @@ export function usePullRequest(ref: PrRef, enabled = true) {
     () => qc.invalidateQueries({ queryKey: ["pull", ref.owner, ref.repo, ref.number] }),
     [qc, ref.owner, ref.repo, ref.number],
   );
-  const savedDiff = enabled && !(pull.data && files.data) ? cached.data : null;
+  const savedDiff = enabled && cached.data &&
+    (!(pull.data && files.data) || (offline && cached.data.pull.updated_at >= pull.data.updated_at))
+    ? cached.data
+    : null;
   const hasDiff = Boolean(savedDiff || (pull.data && files.data));
   return {
     pull: savedDiff ? { ...pull, data: savedDiff.pull } : pull,
@@ -192,7 +204,7 @@ export function usePullRequest(ref: PrRef, enabled = true) {
     threads,
     loading: !hasDiff && (cached.isLoading || pull.isLoading || files.isLoading),
     error: !hasDiff && !cached.isLoading ? pull.error ?? files.error : null,
-    offline: !online || auth.offline,
+    offline,
     offlineMissing: enabled && !connected && !cached.isPending && !hasDiff,
     updateAvailable,
     refresh,

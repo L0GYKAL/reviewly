@@ -170,6 +170,24 @@ export async function readRepoPrs(
   return rows.map(fromRow);
 }
 
+/** The offline downloader only needs the identity and last known revision. */
+export async function readOfflineReviewTargets(repo: string): Promise<ReadonlyArray<{
+  number: number;
+  updatedAt: string;
+  head: string | null;
+  base: string | null;
+}>> {
+  const database = await db();
+  return database.select(
+    `SELECT number, updated_at AS updatedAt,
+      json_extract(head_ref, '$.sha') AS head,
+      json_extract(base_ref, '$.sha') AS base
+      FROM prs WHERE repo = $1
+      ORDER BY (state = 'open') DESC, updated_at DESC`,
+    [repo],
+  );
+}
+
 /** Count the complete open queue directly from the local mirror. */
 export async function countOpenPrs(repos: ReadonlyArray<string>): Promise<number> {
   if (!repos.length) return 0;

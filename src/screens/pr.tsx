@@ -1429,7 +1429,9 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       <div className="m-auto max-w-md p-4 text-center">
         <p className="text-[13px] text-ink">No offline copy of pull request #{ref.number} is available.</p>
         <p className="mt-1 text-[12.5px] text-ink-3">
-          Open this pull request once with a connection to save its diff for offline review.
+          {prefs.watchedRepos.some((repo) => repo.toLowerCase() === `${ref.owner}/${ref.repo}`.toLowerCase())
+            ? "Reviewly downloads watched pull requests in the background when GitHub is reachable."
+            : "Open this pull request while connected to save its diff for offline review."}
         </p>
         {!APP_STORE ? (
           <Button variant="ghost" size="sm" className="mt-3" onClick={() => void navigate({

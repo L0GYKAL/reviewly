@@ -10,11 +10,13 @@ import {
   getRepoSync,
   pendingReviewSizes,
   pruneOpen,
+  readOfflineReviewTargets,
   type PullReviewSize,
   saveReviewSizes,
   setRepoSync,
   upsertPrs,
 } from "@/lib/prs-db";
+import { syncOfflineReviews } from "@/lib/offline-review-sync";
 
 const pendingRepos = new Set<string>();
 let pendingFull = false;
@@ -29,16 +31,39 @@ function newest(pulls: ReadonlyArray<{ updated_at: string }>): string | null {
   return value;
 }
 
+async function saveMirroredPulls(
+  slug: string,
+  pulls: ReadonlyArray<typeof PullSummary.Type>,
+  prioritize: boolean,
+) {
+  await upsertPrs(slug, pulls);
+  const [owner, repo] = slug.split("/");
+  if (!owner || !repo) return;
+  syncOfflineReviews(pulls.map((pull) => ({
+    owner, repo, number: pull.number, updatedAt: pull.updated_at,
+    head: pull.head?.sha ?? null, base: pull.base?.sha ?? null,
+  })), prioritize);
+}
+
+async function queueMirroredReviews(slug: string) {
+  const [owner, repo] = slug.split("/");
+  if (!owner || !repo) return;
+  const targets = await readOfflineReviewTargets(slug);
+  syncOfflineReviews(targets.map((target) => ({ ...target, owner, repo })));
+}
+
 async function syncOne(repo: string, forceFull: boolean): Promise<void> {
   let status = await getRepoSync(repo);
   const reconciledAllOpen = forceFull || !status?.updated_high;
   if (reconciledAllOpen) {
     const startedAt = Date.now();
-    const pulls = await fetchPulls("gh_list_repos_open_prs", {
-      repos: [repo],
+    // A per-repository request propagates connection errors. An empty result
+    // from a failed bulk request must never erase the local open-PR mirror.
+    const pulls = await fetchPulls("gh_list_repo_pulls_delta", {
+      repo,
       prState: "open",
     });
-    await upsertPrs(repo, pulls);
+    await saveMirroredPulls(repo, pulls, true);
     await pruneOpen(
       repo,
       pulls.map((pull) => pull.id),
@@ -68,7 +93,7 @@ async function syncOne(repo: string, forceFull: boolean): Promise<void> {
       prState: "all",
       since,
     });
-    await upsertPrs(repo, history);
+    await saveMirroredPulls(repo, history, false);
     const updatedHigh =
       [status?.updated_high, newest(history)]
         .filter((value): value is string => !!value)
@@ -98,7 +123,7 @@ async function syncOne(repo: string, forceFull: boolean): Promise<void> {
     prState: "all",
     since: status?.updated_high,
   });
-  await upsertPrs(repo, changed);
+  await saveMirroredPulls(repo, changed, true);
   await setRepoSync(repo, {
     updated_high: newest(changed) ?? status?.updated_high ?? new Date().toISOString(),
     last_error: null,
@@ -167,10 +192,11 @@ async function syncPass(
 ): Promise<void> {
   await Promise.allSettled(
     repos.map((repo) =>
-      syncOne(repo, forceFull).catch(async (error) => {
-        await setRepoSync(repo, { last_error: String(error) });
-        throw error;
-      }),
+      syncOne(repo, forceFull)
+        .catch(async (error) => {
+          await setRepoSync(repo, { last_error: String(error) });
+        })
+        .then(() => queueMirroredReviews(repo)),
     ),
   );
   // The complete REST mirror and the reviewer-specific GraphQL signals have
