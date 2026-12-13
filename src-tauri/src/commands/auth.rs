@@ -49,12 +49,26 @@ impl AuthStatus {
 }
 
 #[tauri::command]
-pub async fn auth_status(state: State<'_, AppState>) -> AppResult<AuthStatus> {
+pub async fn auth_status(
+    state: State<'_, AppState>,
+    network_available: Option<bool>,
+) -> AppResult<AuthStatus> {
+    let network_available = network_available.unwrap_or(true);
     let Some(credentials) = creds::load_credentials()? else {
-        return Ok(AuthStatus::signed_out(state.github().host));
+        let mut status = AuthStatus::signed_out(state.github().host);
+        status.offline = !network_available;
+        return Ok(status);
     };
     let instance = GitHubInstance::from_host(&credentials.host)?;
     state.set_github(instance.clone());
+    if !network_available {
+        return Ok(AuthStatus {
+            signed_in: true,
+            offline: true,
+            viewer: None,
+            host: instance.host,
+        });
+    }
     let status = AuthStatus::from_probe(
         instance.host,
         github::viewer(&state, &credentials.token).await,

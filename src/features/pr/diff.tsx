@@ -149,7 +149,12 @@ export function Diff({
   const [drag, setDrag] = useState<{ side: Side; from: number; to: number } | null>(null);
   useEffect(() => {
     if (!drag) return;
+    const cancel = () => setDrag(null);
     const move = (e: MouseEvent) => {
+      if (!(e.buttons & 1)) {
+        cancel();
+        return;
+      }
       const el = document
         .elementFromPoint(e.clientX, e.clientY)
         ?.closest<HTMLElement>("[data-line]");
@@ -166,9 +171,11 @@ export function Diff({
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
+    window.addEventListener("blur", cancel);
     return () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
+      window.removeEventListener("blur", cancel);
     };
   }, [drag, onComment]);
   const pick = useMemo<Pick>(

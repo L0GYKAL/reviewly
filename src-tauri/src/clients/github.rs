@@ -516,7 +516,18 @@ pub async fn get_pull(
     repo: &str,
     number: u64,
 ) -> AppResult<PullDetail> {
-    let url = format!("{API}/repos/{owner}/{repo}/pulls/{number}");
+    get_pull_at(state, &API.to_string(), token, owner, repo, number).await
+}
+
+pub(crate) async fn get_pull_at(
+    state: &AppState,
+    api: &str,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+) -> AppResult<PullDetail> {
+    let url = format!("{api}/repos/{owner}/{repo}/pulls/{number}");
     let res = auth_request(state, token, reqwest::Method::GET, &url)
         .send()
         .await?;
@@ -531,10 +542,21 @@ pub async fn list_pull_files(
     repo: &str,
     number: u64,
 ) -> AppResult<Vec<PullFile>> {
+    list_pull_files_at(state, &API.to_string(), token, owner, repo, number).await
+}
+
+pub(crate) async fn list_pull_files_at(
+    state: &AppState,
+    api: &str,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+) -> AppResult<Vec<PullFile>> {
     let mut out: Vec<PullFile> = Vec::new();
     let mut page = 1u32;
     loop {
-        let url = format!("{API}/repos/{owner}/{repo}/pulls/{number}/files");
+        let url = format!("{api}/repos/{owner}/{repo}/pulls/{number}/files");
         let res = auth_request(state, token, reqwest::Method::GET, &url)
             .query(&[("per_page", "100".to_string()), ("page", page.to_string())])
             .send()

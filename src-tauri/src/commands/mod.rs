@@ -11,6 +11,7 @@ pub mod monorepo;
 pub mod notifications;
 pub mod openspec;
 pub mod pulls;
+pub mod review_cache;
 pub mod reviews;
 pub mod search;
 pub mod stacks;
