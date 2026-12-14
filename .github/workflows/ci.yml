@@ -49,7 +49,7 @@ jobs:
 
       - name: Verify the fork source tree
         run: |
-          test "$(git diff --name-only 21165cccfd1e375e75851939a5bb2bbfdf539cde HEAD)" = .github/workflows/ci.yml
+          test "$(git diff --name-only 348cb0d99caa15ca4138997ee791f3d84c8dc18e HEAD)" = .github/workflows/ci.yml
 
       - name: Typecheck and test
         run: |
@@ -72,7 +72,7 @@ jobs:
         run: |
           mkdir -p install-artifact
           install -m 0755 src-tauri/target/release/reviewly install-artifact/reviewly
-          printf '%s\n' 21165cccfd1e375e75851939a5bb2bbfdf539cde > install-artifact/SOURCE_COMMIT
+          printf '%s\n' 348cb0d99caa15ca4138997ee791f3d84c8dc18e > install-artifact/SOURCE_COMMIT
           cd install-artifact
           sha256sum reviewly SOURCE_COMMIT > SHA256SUMS
 
