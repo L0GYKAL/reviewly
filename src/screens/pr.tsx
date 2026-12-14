@@ -143,7 +143,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   const originMeta = PR_ORIGINS[origin];
   const qc = useQueryClient();
   const auth = useAuth();
-  const pr = usePullRequest(ref, !branch && !auth.loading && auth.signedIn);
+  const pr = usePullRequest(branch ? { ...ref, number: 0 } : ref, !branch && !auth.loading && auth.signedIn);
   const [refreshingPull, setRefreshingPull] = useState(false);
   const refreshReview = useCallback(async () => {
     if (branch) {
@@ -187,7 +187,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   );
   const id = prId(`${ref.owner}/${ref.repo}`, ref.number);
   const prKey = branch?.key ?? pullReviewKey(auth.loading ? "" : auth.host, `${ref.owner}/${ref.repo}`, ref.number);
-  const position = list.findIndex((i) => i.id === id);
+  const position = branch ? -1 : list.findIndex((i) => i.id === id);
   const ranked = position >= 0 ? list[position] : null;
   const goTo = useCallback(
     (d: number) => {
