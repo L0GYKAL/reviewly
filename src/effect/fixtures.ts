@@ -1684,7 +1684,9 @@ const commands: Record<string, Handler> = {
     return {};
   },
   git_fetch: () => ({}),
-  git_log: () => localLog,
+  git_log: () => localLog.map((commit) => ({ ...commit, hash: commit.hash.padEnd(40, "0") })),
+  git_branch_review_commits: () => localLog.map((commit) => ({ ...commit, hash: commit.hash.padEnd(40, "0") })),
+  git_commit_review: ({ sha }) => ({ sha, parent: "b".repeat(40), message: "Track retry metrics", author: "sam", date: ago(day), url: null, files: files.slice(0, 1) }),
   git_show: () => `${localPatch("src/metrics/retry.ts")}\n${localPatch("src/payments/Retry.ts")}`,
   git_branches: () => ({ current: localTree.branch, all: localBranches }),
   git_branch_review_refs: () => ({
@@ -1917,6 +1919,7 @@ const commands: Record<string, Handler> = {
     : [],
   gh_get_pull: () => ({ ...pull, ...pullPatch }),
   gh_list_pull_files: () => files,
+  gh_commit_review: ({ sha }) => ({ sha, parent: "b".repeat(40), message: "Add the idempotency key", author: "marina", date: ago(day), url: null, files: files.slice(0, 1) }),
   gh_review_diff: () => ({ pull: { ...pull, ...pullPatch }, files }),
   gh_cached_review_diff: () => null,
   gh_refresh_review_cache: () => "saved",

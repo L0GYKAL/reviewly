@@ -1071,6 +1071,20 @@ pub async fn git_log(path: String, limit: Option<u32>) -> AppResult<Vec<Commit>>
         ],
     )
     .await?;
+    Ok(parse_git_log(&out))
+}
+
+#[tauri::command]
+pub async fn git_branch_review_commits(path: String, base: String, head: String) -> AppResult<Vec<Commit>> {
+    if !is_commit_id(&base) || !is_commit_id(&head) {
+        return Err(AppError::Other("Expected full commit IDs".into()));
+    }
+    let range = format!("{base}..{head}");
+    let out = git(&path, &["log", "--pretty=format:%H%x1f%h%x1f%an%x1f%aI%x1f%s", &range, "--"]).await?;
+    Ok(parse_git_log(&out))
+}
+
+fn parse_git_log(out: &str) -> Vec<Commit> {
     let mut commits = Vec::new();
     for line in out.lines() {
         let parts: Vec<&str> = line.split('\u{1f}').collect();
@@ -1084,7 +1098,7 @@ pub async fn git_log(path: String, limit: Option<u32>) -> AppResult<Vec<Commit>>
             });
         }
     }
-    Ok(commits)
+    commits
 }
 
 #[tauri::command]
@@ -1883,7 +1897,7 @@ pub struct BranchReviewRevision {
     base_sha: String,
 }
 
-fn is_commit_id(value: &str) -> bool {
+pub(super) fn is_commit_id(value: &str) -> bool {
     [40, 64].contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
@@ -1968,38 +1982,57 @@ pub async fn git_branch_review(
     let BranchReviewRevision { head_sha, base_sha } =
         git_branch_review_revision(path.clone(), head, base).await?;
     let merge_base = git(&path, &["merge-base", &base_sha, &head_sha]).await?;
-    let bytes = run_git_stdout(
-        &path,
-        &[
-            "diff",
-            "--raw",
-            "--no-abbrev",
-            "--numstat",
-            "--patch",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--find-renames",
-            "--submodule=short",
-            "--unified=3",
-            "--output-indicator-new=+",
-            "--output-indicator-old=-",
-            "--output-indicator-context= ",
-            "-z",
-            &merge_base,
-            &head_sha,
-            "--",
-        ],
-        GIT_TIMEOUT,
-    )
-    .await?;
-    let files = parse_branch_review_diff(&String::from_utf8_lossy(&bytes))?;
-    Ok(BranchReview {
-        head_sha,
-        base_sha,
-        merge_base,
-        files,
-    })
+    let files = read_review_files(&path, Some(&merge_base), &head_sha).await?;
+    Ok(BranchReview { head_sha, base_sha, merge_base, files })
+}
+
+#[derive(serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitReview {
+    pub sha: String,
+    pub parent: Option<String>,
+    pub message: String,
+    pub author: String,
+    pub date: String,
+    pub url: Option<String>,
+    pub files: Vec<crate::clients::github::PullFile>,
+}
+
+#[tauri::command]
+pub async fn git_commit_review(path: String, sha: String) -> AppResult<CommitReview> {
+    if !is_commit_id(&sha) {
+        return Err(AppError::Other("Expected a full commit ID".into()));
+    }
+    let sha = resolve_review_revision(&path, &sha).await?;
+    let info = git(&path, &["show", "-s", "--format=%P%x00%an%x00%aI%x00%B", &sha, "--"]).await?;
+    let mut fields = info.splitn(4, '\0');
+    let parents = fields.next().unwrap_or_default();
+    let parent = parents.split_whitespace().next().map(str::to_owned);
+    let author = fields.next().unwrap_or_default().to_owned();
+    let date = fields.next().unwrap_or_default().to_owned();
+    let message = fields.next().unwrap_or_default().to_owned();
+    let files = read_review_files(&path, parent.as_deref(), &sha).await?;
+    Ok(CommitReview { sha, parent, message, author, date, url: None, files })
+}
+
+async fn read_review_files(
+    path: &str,
+    base: Option<&str>,
+    head: &str,
+) -> AppResult<Vec<crate::clients::github::PullFile>> {
+    let mut args = match base {
+        Some(_) => vec!["diff"],
+        None => vec!["diff-tree", "--root", "--no-commit-id", "-r"],
+    };
+    args.extend([
+        "--raw", "--no-abbrev", "--numstat", "--patch", "--no-color", "--no-ext-diff",
+        "--no-textconv", "--find-renames", "--submodule=short", "--unified=3",
+        "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= ", "-z",
+    ]);
+    args.extend(base);
+    args.extend([head, "--"]);
+    let bytes = run_git_stdout(path, &args, GIT_TIMEOUT).await?;
+    parse_branch_review_diff(&String::from_utf8_lossy(&bytes))
 }
 
 fn parse_branch_review_diff(output: &str) -> AppResult<Vec<crate::clients::github::PullFile>> {
@@ -2088,6 +2121,36 @@ pub async fn git_branch_review_file(path: String, head: String, file: String) ->
 
 #[cfg(test)]
 mod branch_review_tests {
+    #[tokio::test]
+    async fn commit_review_reads_only_the_selected_commit_and_handles_the_root() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().to_str().unwrap();
+        git(path, &["init", "-b", "main"]).await.unwrap();
+        git(path, &["config", "user.name", "Reviewer"]).await.unwrap();
+        git(path, &["config", "user.email", "review@example.test"]).await.unwrap();
+        std::fs::write(folder.path().join("root.txt"), "root\n").unwrap();
+        git(path, &["add", "."]).await.unwrap();
+        git(path, &["commit", "-m", "Root"]).await.unwrap();
+        let root = git(path, &["rev-parse", "HEAD"]).await.unwrap();
+        std::fs::write(folder.path().join("next.txt"), "added in second commit\n").unwrap();
+        git(path, &["add", "."]).await.unwrap();
+        git(path, &["commit", "-m", "Second"]).await.unwrap();
+        let second = git(path, &["rev-parse", "HEAD"]).await.unwrap();
+
+        let first = git_commit_review(path.into(), root.clone()).await.unwrap();
+        assert!(first.parent.is_none());
+        assert_eq!(first.files[0].filename, "root.txt");
+        let next = git_commit_review(path.into(), second).await.unwrap();
+        assert_eq!(next.parent, Some(root));
+        assert_eq!(next.message, "Second");
+        let history = git_branch_review_commits(path.into(), next.parent.clone().unwrap(), next.sha.clone()).await.unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].hash, next.sha);
+        assert_eq!(next.files.len(), 1);
+        assert_eq!(next.files[0].filename, "next.txt");
+        assert!(next.files[0].patch.as_deref().unwrap().contains("+added in second commit"));
+    }
+
     use super::*;
 
     #[tokio::test]

@@ -133,6 +133,17 @@ const branchReview = createRoute({
   }),
   component: lazyRouteComponent(() => import("@/screens/branch-review"), "BranchReviewScreen"),
 });
+const localCommitReview = createRoute({
+  getParentRoute: () => root,
+  path: "/local/$id/commit/$sha",
+  beforeLoad: localOnly,
+  component: lazyRouteComponent(() => import("@/screens/commit-review"), "LocalCommitReviewScreen"),
+});
+const pullCommitReview = createRoute({
+  getParentRoute: () => root,
+  path: "/pr/$owner/$repo/$number/commit/$sha",
+  component: lazyRouteComponent(() => import("@/screens/commit-review"), "PullCommitReviewScreen"),
+});
 const settings = createRoute({
   getParentRoute: () => root,
   path: "/settings",
@@ -174,6 +185,8 @@ const routeTree = root.addChildren([
   local,
   localRepo,
   branchReview,
+  localCommitReview,
+  pullCommitReview,
   settings,
   firstRun,
   pr,

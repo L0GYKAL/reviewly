@@ -647,7 +647,9 @@ export function LocalRepoScreen() {
                   <div className="rounded-xl border border-hair bg-desk p-3">
                     <ol className="grid gap-1">
                       {(log.data ?? []).map((c) => (
-                        <CommitRow key={c.hash} repo={path} c={c} wrap={wrap} />
+                        <CommitRow key={c.hash} repo={path} c={c} wrap={wrap} onReview={() => void navigate({
+                          to: "/local/$id/commit/$sha", params: { id, sha: c.hash },
+                        })} />
                       ))}
                     </ol>
                   </div>
@@ -1019,7 +1021,7 @@ function splitUnifiedDiff(text: string): Array<{ file: string; patch: string }> 
   return out;
 }
 
-function CommitRow({ repo, c, wrap }: { repo: string; c: S.LocalCommit; wrap: boolean }) {
+function CommitRow({ repo, c, wrap, onReview }: { repo: string; c: S.LocalCommit; wrap: boolean; onReview: () => void }) {
   const [open, setOpen] = useState(false);
   const show = useEffectQuery(
     ["local-repo", repo, "show", c.hash],
@@ -1029,19 +1031,24 @@ function CommitRow({ repo, c, wrap }: { repo: string; c: S.LocalCommit; wrap: bo
   const parts = useMemo(() => (show.data ? splitUnifiedDiff(show.data) : []), [show.data]);
   return (
     <li>
-      <Button
-        variant="ghost"
-        size="sm"
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="grid h-auto min-h-11 w-full grid-cols-[64px_minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg px-3 py-2 text-left text-[12.5px] hover:bg-raise/50"
-      >
-        <span className="mono text-ink-3">{c.short}</span>
-        <span className="truncate text-ink">{c.subject}</span>
-        <span className="text-ink-3">{c.author}</span>
-        <span className="tnum text-ink-3">{age(c.date)}</span>
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="grid h-auto min-h-11 min-w-0 flex-1 grid-cols-[64px_minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg px-3 py-2 text-left text-[12.5px] hover:bg-raise/50"
+        >
+          <span className="mono text-ink-3">{c.short}</span>
+          <span className="truncate text-ink">{c.subject}</span>
+          <span className="text-ink-3">{c.author}</span>
+          <span className="tnum text-ink-3">{age(c.date)}</span>
+        </Button>
+        <Button variant="outline" size="sm" type="button" onClick={onReview}>
+          Review commit
+        </Button>
+      </div>
       {open ? (
         <div className="mt-2 mb-3 grid gap-3 pl-[76px]">
           {show.isPending ? <p className="text-[12.5px] text-ink-3">Loading the commit…</p> : null}

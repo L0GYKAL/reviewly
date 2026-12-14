@@ -8,10 +8,35 @@ export interface ReviewTab {
   readonly localId?: string;
 }
 
-/** Only a PR or a branch comparison with both refs can be an open review. */
+export const isCommitSha = (value: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value);
+
+/** Review routes are tabs once they identify a PR, commit, or complete comparison. */
 export function reviewTabFromHref(value: unknown): ReviewTab | null {
   if (typeof value !== "string") return null;
   const [path, query] = value.split("#", 1)[0].split("?", 2);
+  const localCommit = /^\/local\/([\w-]+)\/commit\/([a-f0-9]+)\/?$/i.exec(path);
+  if (localCommit && isCommitSha(localCommit[2])) {
+    const [, localId, sha] = localCommit;
+    const repository = fromLocalId(localId);
+    return {
+      key: JSON.stringify(["local-commit", localId, sha.toLowerCase()]),
+      href: value,
+      label: `${repository.split(/[\\/]/).at(-1)} · ${sha.slice(0, 7)}`,
+      title: `${sha} · ${repository}`,
+      localId,
+    };
+  }
+  const pullCommit = /^\/pr\/([\w.-]+)\/([\w.-]+)\/([1-9]\d*)\/commit\/([a-f0-9]+)\/?$/i.exec(path);
+  if (pullCommit && isCommitSha(pullCommit[4])) {
+    const [, owner, repo, number, sha] = pullCommit;
+    const label = `${repo} #${number} · ${sha.slice(0, 7)}`;
+    return {
+      key: path.replace(/\/$/, "").toLowerCase(),
+      href: value,
+      label,
+      title: `${owner}/${repo} #${number} · ${sha}`,
+    };
+  }
   const branch = /^\/local\/([\w-]+)\/review\/?$/.exec(path);
   if (branch) {
     const params = new URLSearchParams(query);

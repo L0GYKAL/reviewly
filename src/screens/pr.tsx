@@ -117,7 +117,7 @@ export function PrScreen() {
 
 interface LocalComparison {
   key: string;
-  path: string;
+  path: string | null;
   head: string;
   base: string;
   mergeBase: string;
@@ -129,7 +129,9 @@ interface LocalComparison {
   refreshing: boolean;
   updateAvailable: boolean;
   back: () => Promise<void>;
-  comparisonForm: ReactNode;
+  comparisonForm?: ReactNode;
+  commits?: ReadonlyArray<import("@/effect/schema").Commit>;
+  commit?: { sha: string; url?: string | null; fromPull: boolean };
 }
 
 export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
@@ -289,7 +291,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   const readNavigation = useRef<ReadNavigation | null>(null);
 
   const { path: githubClone, loading: findingClone } = useLocalCloneLookup(ref.owner, ref.repo, !branch);
-  const clone = branch?.path ?? githubClone;
+  const clone = branch ? branch.path : githubClone;
   const stack = useStack(ref, origin, !branch);
   const reviewable = !branch && isReviewablePull(pull);
   const composeReview = !!branch || reviewable;
@@ -317,7 +319,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
     () => () => updateReview(prKey, (x) => ({ ...x, seenAt: new Date().toISOString() })),
     [prKey],
   );
-  const commits = pr.commits.data ?? [];
+  const commits = branch?.commits ?? pr.commits.data ?? [];
   // What moved since the review you sent: the files between that head and this one.
   const reviewedSha =
     !branch && review.reviewedSha && pull && review.reviewedSha !== pull.head.sha ? review.reviewedSha : null;
@@ -1323,7 +1325,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
         onClick={back}
         className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[13px] text-ink-2 hover:bg-raise hover:text-ink"
       >
-        <ArrowLeft className="size-4" strokeWidth={2} /> {branch ? "Local repository" : originMeta.label}
+        <ArrowLeft className="size-4" strokeWidth={2} /> {branch?.commit?.fromPull ? "Pull request" : branch ? "Local repository" : originMeta.label}
       </Button>
       {position >= 0 ? (
         <span className="tnum flex items-center gap-1 text-[12.5px] text-ink-3">
@@ -1451,7 +1453,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-page">
         {branch?.comparisonForm}
         <div className="m-auto max-w-md p-4 text-center">
-          <p className="text-[13px] text-ink">{branch ? "Couldn’t compare these branches." : `GitHub didn’t answer for #${ref.number}.`}</p>
+          <p className="text-[13px] text-ink">{branch?.commit ? "Couldn’t load this commit diff." : branch ? "Couldn’t compare these branches." : `GitHub didn’t answer for #${ref.number}.`}</p>
           <p className="mt-1 text-[12.5px] text-ink-3">{String(loadError instanceof Error ? loadError.message : loadError)}</p>
           <Button
             variant="ghost"
@@ -1519,7 +1521,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
         </div>
         <div className="pr-summary-line">
           <span className="pr-state">
-            {branch ? "Local branch" : pull?.merged
+            {branch?.commit ? "Commit" : branch ? "Local branch" : pull?.merged
               ? "Merged"
               : pull?.state === "closed"
                 ? "Closed"
@@ -1528,7 +1530,10 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
                   : "Open"}
           </span>
           {!branch ? <span>#{ref.number}</span> : null}
-          {author ? (
+          {branch?.commit ? (
+            <span className="selectable font-mono" title={branch.commit.sha}>{branch.commit.sha.slice(0, 7)}</span>
+          ) : null}
+          {branch?.commit ? <span className="selectable">{author}</span> : author ? (
             <UserCard login={author}>
               <span className="flex items-center gap-1.5">
                 {avatar ? <img src={avatar} alt="" className="size-4 rounded-full" /> : null}
@@ -1647,8 +1652,13 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
                 Compare branches
               </Button>
             ) : null}
-            {branch && pull ? (
+            {branch && !branch.commit && pull ? (
               <BranchReviewLink branchKey={prKey} head={branch.head} base={branch.base} remotes={branch.remotes} files={files} />
+            ) : null}
+            {branch?.commit?.url ? (
+              <Button type="button" size="sm" variant="ghost" onClick={() => safeOpenUrl(branch.commit?.url ?? "")}>
+                Open commit on GitHub
+              </Button>
             ) : null}
             {composeReview ? (
               <SubmitReviewButton
@@ -1872,7 +1882,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       <TabsList
         variant="underline"
         className="pr-tabs w-full shrink-0 justify-start"
-        aria-label={branch ? "Branch review sections" : "Pull request sections"}
+        aria-label={branch?.commit ? "Commit review sections" : branch ? "Branch review sections" : "Pull request sections"}
       >
         <TabsTab value="overview" id="pr-tab-overview">
           Overview
@@ -1887,22 +1897,26 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
             <span className="pr-tab-count tnum">{guided.plan.steps.length}</span>
           ) : null}
         </TabsTab>
-        {!branch ? <>
-        <TabsTab value="discussion" id="pr-tab-discussion">
-          Discussion
-          <span className="pr-tab-count tnum">
-            {(pr.issueComments.data?.length ?? 0) + (pr.reviews.data?.length ?? 0)}
-          </span>
-        </TabsTab>
-        <TabsTab value="commits" id="pr-tab-commits">
-          Commits
-          <span className="pr-tab-count tnum">{pr.commits.data?.length ?? 0}</span>
-        </TabsTab>
-        <TabsTab value="checks" id="pr-tab-checks">
-          Checks
-          <span className="pr-tab-count tnum">{pr.checks.data?.check_runs.length ?? 0}</span>
-        </TabsTab>
-        </> : null}
+        {!branch ? (
+          <TabsTab value="discussion" id="pr-tab-discussion">
+            Discussion
+            <span className="pr-tab-count tnum">
+              {(pr.issueComments.data?.length ?? 0) + (pr.reviews.data?.length ?? 0)}
+            </span>
+          </TabsTab>
+        ) : null}
+        {!branch?.commit ? (
+          <TabsTab value="commits" id="pr-tab-commits">
+            Commits
+            <span className="pr-tab-count tnum">{commits.length}</span>
+          </TabsTab>
+        ) : null}
+        {!branch ? (
+          <TabsTab value="checks" id="pr-tab-checks">
+            Checks
+            <span className="pr-tab-count tnum">{pr.checks.data?.check_runs.length ?? 0}</span>
+          </TabsTab>
+        ) : null}
       </TabsList>
       {updateAvailable ? (
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning/25 bg-warning/10 px-4 py-1.5 text-[12.5px] text-ink">
@@ -2021,7 +2035,17 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
             headingFor={headingFor}
             issueComments={pr.issueComments.data ?? []}
             reviews={pr.reviews.data ?? []}
-            commits={pr.commits.data ?? []}
+            commits={commits}
+            onReviewCommit={branch?.commit ? undefined : (sha) => {
+              if (branch?.path) {
+                void navigate({ to: "/local/$id/commit/$sha", params: { id: toLocalId(branch.path), sha } });
+              } else {
+                void navigate({
+                  to: "/pr/$owner/$repo/$number/commit/$sha",
+                  params: { owner: ref.owner, repo: ref.repo, number: String(ref.number), sha },
+                });
+              }
+            }}
             checks={pr.checks.data}
             checksError={pr.checks.error}
             checksRefreshing={pr.checks.isFetching}

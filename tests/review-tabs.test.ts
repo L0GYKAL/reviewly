@@ -30,3 +30,14 @@ test("uses one PR tab across list origins and remembers the most recent link", (
   expect(inbox.key).toBe(list.key);
   expect(rememberReviewTab([inbox], list)).toEqual([list]);
 });
+
+test("commit reviews open independently of their parent PR and other commits", () => {
+  const sha = "ab".repeat(20);
+  const local = reviewTabFromHref(`/local/worktree/commit/${sha}`);
+  const remote = reviewTabFromHref(`/pr/acme/ledger/3/commit/${sha}`);
+  const pr = reviewTabFromHref("/pr/acme/ledger/3");
+  expect(local?.localId).toBe("worktree");
+  expect(remote?.label).toContain(sha.slice(0, 7));
+  expect(remote?.key).not.toBe(pr?.key);
+  expect(reviewTabFromHref("/pr/acme/ledger/3/commit/main")).toBeNull();
+});

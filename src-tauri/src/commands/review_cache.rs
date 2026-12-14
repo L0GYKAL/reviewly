@@ -26,7 +26,7 @@ fn snapshot_path(
     token: &str,
     owner: &str,
     repo: &str,
-    number: u64,
+    revision: impl ToString,
 ) -> PathBuf {
     let mut identity = Sha256::new();
     for part in [
@@ -34,7 +34,7 @@ fn snapshot_path(
         token.to_owned(),
         owner.to_ascii_lowercase(),
         repo.to_ascii_lowercase(),
-        number.to_string(),
+        revision.to_string(),
     ] {
         identity.update((part.len() as u64).to_le_bytes());
         identity.update(part.as_bytes());
@@ -269,6 +269,140 @@ pub async fn gh_refresh_review_cache(
     let (_, result) = save_review(path, snapshot).await?;
     result?;
     Ok("saved")
+}
+
+/// GitHub commits are immutable. Keep a credential-scoped copy so a commit
+/// review can be reopened offline without depending on the PR's current head.
+#[tauri::command]
+pub async fn gh_commit_review(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    owner: String,
+    repo: String,
+    sha: String,
+    offline: bool,
+) -> AppResult<super::git::CommitReview> {
+    use super::git::{is_commit_id, CommitReview};
+
+    if !is_commit_id(&sha) {
+        return Err(AppError::Other("Expected a full commit ID".into()));
+    }
+    let sha = sha.to_ascii_lowercase();
+    let credentials = creds::load_credentials()?.ok_or(AppError::NotSignedIn)?;
+    let instance = GitHubInstance::from_host(&credentials.host)?;
+    let root = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| AppError::Other(format!("locate commit cache: {error}")))?;
+    let path = snapshot_path(
+        &root.join("commits"),
+        &credentials.host,
+        &credentials.token,
+        &owner,
+        &repo,
+        &sha,
+    );
+    let read_path = path.clone();
+    if let Some(cached) = tokio::task::spawn_blocking(move || {
+        fs::read(read_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<CommitReview>(&bytes).ok())
+    })
+    .await
+    .map_err(|error| AppError::Other(format!("read commit cache: {error}")))?
+    {
+        return Ok(cached);
+    }
+    if offline {
+        return Err(AppError::Other("This commit has no offline copy. Open it while connected or review it from a local checkout.".into()));
+    }
+
+    #[derive(Deserialize)]
+    struct GitHubCommit {
+        sha: String,
+        html_url: Option<String>,
+        commit: CommitMetadata,
+        parents: Vec<Parent>,
+        #[serde(default)]
+        files: Vec<PullFile>,
+    }
+    #[derive(Deserialize)]
+    struct Parent {
+        sha: String,
+    }
+    #[derive(Deserialize)]
+    struct CommitMetadata {
+        message: String,
+        author: Option<CommitAuthor>,
+    }
+    #[derive(Deserialize)]
+    struct CommitAuthor {
+        name: String,
+        date: String,
+    }
+
+    let url = format!(
+        "{}/repos/{}/{}/commits/{}",
+        instance.api_url,
+        urlencoding::encode(&owner),
+        urlencoding::encode(&repo),
+        sha
+    );
+    let mut review: Option<CommitReview> = None;
+    for page in 1..=30 {
+        let response = github::auth_request(&state, &credentials.token, reqwest::Method::GET, &url)
+            .query(&[("per_page", 100), ("page", page)])
+            .send()
+            .await?;
+        let response = crate::clients::check(response).await?;
+        let has_more = response
+            .headers()
+            .get(reqwest::header::LINK)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|link| link.contains("rel=\"next\""));
+        let result: GitHubCommit = response.json().await?;
+        if result.sha != sha {
+            return Err(AppError::Other("GitHub returned a different commit".into()));
+        }
+        let entry = review.get_or_insert_with(|| {
+            let (author, date) = result
+                .commit
+                .author
+                .map(|author| (author.name, author.date))
+                .unwrap_or_default();
+            CommitReview {
+                sha: result.sha,
+                parent: result.parents.into_iter().next().map(|parent| parent.sha),
+                message: result.commit.message,
+                author,
+                date,
+                url: result.html_url,
+                files: Vec::new(),
+            }
+        });
+        entry.files.extend(result.files);
+        if !has_more {
+            break;
+        }
+        if page == 30 {
+            return Err(AppError::Other(
+                "GitHub did not return the complete commit diff. Review it from a local checkout."
+                    .into(),
+            ));
+        }
+    }
+    let review = review.expect("at least one commit page");
+    tokio::task::spawn_blocking(move || {
+        let saved = serde_json::to_vec(&review)
+            .map_err(AppError::from)
+            .and_then(|bytes| write_snapshot(&path, &bytes).map_err(AppError::from));
+        if let Err(error) = saved {
+            tracing::warn!("could not save commit for offline use: {error}");
+        }
+        review
+    })
+    .await
+    .map_err(|error| AppError::Other(format!("save commit review: {error}")))
 }
 
 #[cfg(test)]
