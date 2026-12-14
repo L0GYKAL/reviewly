@@ -390,6 +390,17 @@ export const LocalBranchReview = S.Struct({
 });
 export type LocalBranchReview = typeof LocalBranchReview.Type;
 
+export const CommitReview = S.Struct({
+  sha: S.String,
+  parent: S.NullOr(S.String),
+  message: S.String,
+  author: S.String,
+  date: S.String,
+  url: S.NullOr(S.String),
+  files: S.Array(PullFile),
+});
+export type CommitReview = typeof CommitReview.Type;
+
 export const BranchReviewPull = S.Struct({
   number: S.Number,
   title: S.String,

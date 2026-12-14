@@ -57,6 +57,8 @@ export class Git extends Context.Service<
     readonly branchReviewRevision: (path: string, head: string, base: string) => Fx<S.LocalBranchRevision>;
     readonly branchReviewFetchOrigin: (path: string, head: string, base: string) => Fx<void>;
     readonly branchReview: (path: string, head: string, base: string) => Fx<S.LocalBranchReview>;
+    readonly branchReviewCommits: (path: string, base: string, head: string) => Fx<ReadonlyArray<S.LocalCommit>>;
+    readonly commitReview: (path: string, sha: string) => Fx<S.CommitReview>;
     readonly branchReviewFile: (path: string, head: string, file: string) => Fx<string>;
     readonly branchChanges: (path: string) => Fx<S.BranchChanges>;
     /** `gh pr create` from that clone; the PR's URL comes back. */
@@ -177,6 +179,8 @@ export const GitLive = Layer.effect(
       branchReviewFetchOrigin: (path, head, base) =>
         t.invoke("git_branch_review_fetch_origin", { path, head, base }, S.Unit).pipe(Effect.asVoid),
       branchReview: (path, head, base) => t.invoke("git_branch_review", { path, head, base }, S.LocalBranchReview),
+      branchReviewCommits: (path, base, head) => t.invoke("git_branch_review_commits", { path, base, head }, Schema.Array(S.LocalCommit)),
+      commitReview: (path, sha) => t.invoke("git_commit_review", { path, sha }, S.CommitReview),
       branchReviewFile: (path, head, file) => t.invoke("git_branch_review_file", { path, head, file }, Schema.String),
       branchChanges: (path) => t.invoke("git_branch_changes", { path }, S.BranchChanges),
       createPr: (path, title, body, base) =>

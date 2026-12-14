@@ -30,6 +30,7 @@ export class GitHub extends Context.Service<
     ) => Fx<ReadonlyArray<S.BranchReviewPull>>;
     readonly pull: (ref: PrRef) => Fx<S.PullDetail>;
     readonly files: (ref: PrRef) => Fx<ReadonlyArray<S.PullFile>>;
+    readonly commitReview: (ref: PrRef, sha: string, offline: boolean) => Fx<S.CommitReview>;
     readonly reviewDiff: (ref: PrRef) => Fx<S.PullReviewDiff>;
     readonly cachedReviewDiff: (ref: PrRef) => Fx<S.PullReviewDiff | null>;
     readonly reviewComments: (ref: PrRef) => Fx<ReadonlyArray<S.ReviewComment>>;
@@ -210,6 +211,8 @@ export const GitHubLive = Layer.effect(
           }),
         ),
       files: (ref) => t.invoke("gh_list_pull_files", pr(ref), Schema.Array(S.PullFile)),
+      commitReview: ({ owner, repo }, sha, offline) =>
+        t.invoke("gh_commit_review", { owner, repo, sha, offline }, S.CommitReview),
       reviewDiff: (ref) => t.invoke("gh_review_diff", pr(ref), S.PullReviewDiff),
       cachedReviewDiff: (ref) =>
         t.invoke("gh_cached_review_diff", pr(ref), Schema.NullOr(S.PullReviewDiff)),

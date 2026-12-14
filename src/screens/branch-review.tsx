@@ -100,6 +100,11 @@ export function BranchReviewScreen() {
     )),
     { enabled: comparing, retry: false, staleTime: Infinity, refetchOnReconnect: false },
   );
+  const commits = useEffectQuery(
+    ["branch-review-commits", path, compare.data?.baseSha, compare.data?.headSha],
+    Effect.flatMap(Git, (g) => g.branchReviewCommits(path, compare.data?.baseSha ?? "", compare.data?.headSha ?? "")),
+    { enabled: comparing && !!compare.data, networkMode: "always", staleTime: Infinity },
+  );
   const latest = useEffectQuery(
     ["branch-review-revision", path, selectedHead, selectedBase],
     Effect.flatMap(Git, (g) => g.branchReviewRevision(path, selectedHead, selectedBase)),
@@ -254,6 +259,10 @@ export function BranchReviewScreen() {
           remotes: refs.data?.remotes ?? [],
           pull,
           files: compare.data?.files ?? [],
+          commits: commits.data?.map((commit) => ({
+            sha: commit.hash,
+            commit: { message: commit.subject, author: { name: commit.author, date: commit.date } },
+          })) ?? [],
           mergeBase: compare.data?.mergeBase ?? "",
           error: compare.data ? null : (refreshingThisComparison ? refreshError : null) ?? compare.error,
           refresh,

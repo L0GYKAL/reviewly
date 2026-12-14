@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { Effect } from "effect";
 import { BookOpen, Check, ChevronRight, Copy, ExternalLink, Link2 } from "lucide-react";
@@ -104,6 +105,7 @@ export function ReadPane({
   issueComments,
   reviews,
   commits,
+  onReviewCommit,
   checks,
   checksError,
   checksRefreshing,
@@ -171,6 +173,7 @@ export function ReadPane({
   /** The reviews sent so far: a decision, often with words. */
   reviews: ReadonlyArray<S.Review>;
   commits: ReadonlyArray<S.Commit>;
+  onReviewCommit?: (sha: string) => void;
   checks: S.CheckRuns | undefined;
   checksError?: unknown;
   checksRefreshing?: boolean;
@@ -956,7 +959,7 @@ export function ReadPane({
             </div>
           </div>
           <div hidden={view !== "commits"}>
-            <CommitList commits={commits} />
+            <CommitList commits={commits} onReviewCommit={onReviewCommit} />
           </div>
           <div hidden={view !== "checks"}>
             <ChecksSection
@@ -1067,14 +1070,13 @@ function ReviewCard({ review }: { review: S.Review }) {
   );
 }
 
-function CommitList({ commits }: { commits: ReadonlyArray<S.Commit> }) {
+function CommitList({ commits, onReviewCommit }: { commits: ReadonlyArray<S.Commit>; onReviewCommit?: (sha: string) => void }) {
   return (
     <section className="mt-6 border-t border-hair pt-5">
       <header>
         <h2 className="text-[15px] font-medium text-ink">
           {commits.length} commit{commits.length === 1 ? "" : "s"}
         </h2>
-        <p className="mt-1 text-[12.5px] text-ink-3">The history this pull request adds.</p>
       </header>
       <ol className="mt-5 divide-y divide-hair border-y border-hair">
         {commits.map((c) => {
@@ -1122,6 +1124,11 @@ function CommitList({ commits }: { commits: ReadonlyArray<S.Commit> }) {
                 >
                   {c.sha.slice(0, 7)}
                 </button>
+                {onReviewCommit ? (
+                  <Button variant="outline" size="sm" type="button" onClick={() => onReviewCommit(c.sha)}>
+                    Review commit
+                  </Button>
+                ) : null}
                 {c.html_url ? (
                   <button
                     type="button"
@@ -1213,8 +1220,8 @@ const FileSection = memo(function FileSection({
   const [wantFull, setWantFull] = useState(false);
   const [seed, setSeed] = useState<string | null>(null);
   const full = useEffectQuery(
-    ["file-content", ctx.localBranch ? ctx.clone : `${ctx.prRef.owner}/${ctx.prRef.repo}`, ctx.headSha, f.filename],
-    ctx.localBranch
+    ["file-content", ctx.localBranch && ctx.clone ? ctx.clone : `${ctx.prRef.owner}/${ctx.prRef.repo}`, ctx.headSha, f.filename],
+    ctx.localBranch && ctx.clone
       ? Effect.flatMap(Git, (g) => g.branchReviewFile(ctx.clone ?? "", ctx.headSha, f.filename))
       : Effect.flatMap(GitHub, (g) => g.fileContent(ctx.prRef.owner, ctx.prRef.repo, f.filename, ctx.headSha)),
     { enabled: wantFull || showMarkdown, staleTime: Number.POSITIVE_INFINITY, retry: false },
