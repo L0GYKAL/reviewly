@@ -325,10 +325,14 @@ export function ReadPane({
     },
     [fileFolds, files, reasons, viewed],
   );
-  const setFileOpen = useCallback((path: string, open: boolean, isViewed = viewed.has(path)) => {
+  const setFileOpen = useCallback((path: string, open: boolean, isViewed?: boolean) => {
     measuredSizes.current.delete(path);
-    onFileStateChange(path, open, isViewed);
-  }, [onFileStateChange, viewed]);
+    onFileStateChange(path, open, isViewed ?? getReview(comparisonKey).viewed.includes(path));
+  }, [comparisonKey, onFileStateChange]);
+  const latestFileOpen = useRef(isFileOpen);
+  useLayoutEffect(() => {
+    latestFileOpen.current = isFileOpen;
+  }, [isFileOpen]);
   const setMarkdownPreview = useCallback((path: string, enabled: boolean) => {
     const current = markdownPreviewsInSession.get(comparisonKey) ?? markdownPreviews;
     if (current.has(path) !== enabled) {
@@ -339,8 +343,8 @@ export function ReadPane({
       setMarkdownPreviews(next);
     }
     const index = fileIndex.get(path);
-    if (enabled && index != null && !isFileOpen(index)) setFileOpen(path, true);
-  }, [comparisonKey, fileIndex, isFileOpen, markdownPreviews, setFileOpen]);
+    if (enabled && index != null && !latestFileOpen.current(index)) setFileOpen(path, true);
+  }, [comparisonKey, fileIndex, markdownPreviews, setFileOpen]);
 
   const [target, setTarget] = useState<{
     path: string;
@@ -508,6 +512,7 @@ export function ReadPane({
     });
     return grouped;
   }, [steps]);
+  const inlineGuided = showGuided ? guided : null;
   const ctx: FileCtx = useMemo(() => ({
     prRef,
     headSha: pull.head.sha,
@@ -522,7 +527,6 @@ export function ReadPane({
     threadsByPath,
     draftsByPath,
     stepsByPath,
-    showGuided,
     provider,
     composing,
     setComposing,
@@ -532,16 +536,15 @@ export function ReadPane({
     onReply,
     onResolve,
     onStepJump,
-    guided,
+    guided: inlineGuided,
     stepActions,
     viewer,
     ops,
-    viewed,
   }), [
     prRef, pull.head.sha, localBaseSha, pull.base.sha, localBranch, clone, onCommitPr,
     split, wrap, hideWhitespace, steps, threadsByPath, draftsByPath, stepsByPath,
-    showGuided, provider, composing, setComposing, onDraft, onDraftChange, onDraftDiscard,
-    onReply, onResolve, onStepJump, guided, stepActions, viewer, ops, viewed,
+    provider, composing, setComposing, onDraft, onDraftChange, onDraftDiscard,
+    onReply, onResolve, onStepJump, inlineGuided, stepActions, viewer, ops,
   ]);
   const marks: MapMark[] = useMemo(
     () => [
@@ -614,14 +617,10 @@ export function ReadPane({
   const toggleViewed = useCallback((path: string) => {
     const index = fileIndex.get(path);
     if (index == null) return;
-    const mark = !viewed.has(path);
+    const mark = !getReview(comparisonKey).viewed.includes(path);
     if (mark && composing?.path === path) return;
     setFileOpen(path, !mark && files[index].status !== "removed", mark);
-    if (mark) {
-      const next = files.find((file, i) => i > index && !viewed.has(file.filename));
-      requestAnimationFrame(() => reveal(next?.filename ?? path));
-    }
-  }, [composing?.path, fileIndex, files, reveal, setFileOpen, viewed]);
+  }, [comparisonKey, composing?.path, fileIndex, files, setFileOpen]);
 
   const stepVirtualHunk = useCallback(
     (direction: number) => {
@@ -1002,6 +1001,7 @@ export function ReadPane({
                       reason={reason}
                       ctx={ctx}
                       open={open}
+                      viewed={viewed.has(f.filename)}
                       onOpenChange={setFileOpen}
                       onToggleViewed={toggleViewed}
                       markdown={markdownPreviews.has(f.filename)}
@@ -1169,7 +1169,6 @@ interface FileCtx {
   readonly threadsByPath: ReadonlyMap<string, ReadonlyArray<Thread>>;
   readonly draftsByPath: ReadonlyMap<string, ReadonlyArray<Draft>>;
   readonly stepsByPath: ReadonlyMap<string, ReadonlyArray<{ step: GuidedStep; index: number }>>;
-  readonly showGuided: boolean;
   readonly provider: string;
   readonly composing: Composing | null;
   readonly setComposing: (c: Composing | null) => void;
@@ -1179,11 +1178,10 @@ interface FileCtx {
   readonly onReply: (thread: Thread, body: string) => Promise<void>;
   readonly onResolve: (thread: Thread, resolve: boolean) => Promise<void>;
   readonly onStepJump: (i: number) => void;
-  readonly guided: Guided;
+  readonly guided: Guided | null;
   readonly stepActions: StepActions;
   readonly viewer: S.Viewer | null;
   readonly ops: CommentOps;
-  readonly viewed: ReadonlySet<string>;
 }
 
 /**
@@ -1196,6 +1194,7 @@ const FileSection = memo(function FileSection({
   reason,
   ctx,
   open,
+  viewed,
   onOpenChange,
   onToggleViewed,
   markdown,
@@ -1207,6 +1206,7 @@ const FileSection = memo(function FileSection({
   reason: ReturnType<typeof classify>;
   ctx: FileCtx;
   open: boolean;
+  viewed: boolean;
   onOpenChange: (path: string, open: boolean) => void;
   onToggleViewed: (path: string) => void;
   markdown: boolean;
@@ -1234,22 +1234,22 @@ const FileSection = memo(function FileSection({
   const fullText = !wantFull ? undefined : full.isError ? null : full.data;
   const ts = ctx.threadsByPath.get(f.filename) ?? [];
   const ds = ctx.draftsByPath.get(f.filename) ?? [];
-  const stepsHere = ctx.showGuided ? (ctx.stepsByPath.get(f.filename) ?? []) : [];
-  const read = ctx.viewed.has(f.filename);
+  const guided = ctx.guided;
+  const stepsHere = guided ? (ctx.stepsByPath.get(f.filename) ?? []) : [];
   const under = (side: "L" | "R", line: number): ReactNode => {
     const here = ts.filter((t) => t.line === line && (t.side ? t.side[0] === side : side === "R"));
     const dh = ds.filter((d) => d.line === line && d.side === side);
     const stepHere = side === "R" ? stepsHere.find(({ step }) => step.line === line) : undefined;
     const stepIdx = stepHere?.index ?? -1;
-    const step = stepIdx >= 0 && !ctx.guided.isDismissed(stepIdx) ? (stepHere?.step ?? null) : null;
+    const step = guided && stepIdx >= 0 && !guided.isDismissed(stepIdx) ? (stepHere?.step ?? null) : null;
     const c = ctx.composing;
     const isComposing = c && c.path === f.filename && c.side === side && c.line === line;
     if (!here.length && !dh.length && !isComposing && !step) return null;
     return (
       <div className="grid max-w-[760px] grid-cols-1 gap-2">
-        {step ? (
+        {guided && step ? (
           <StepCard
-            g={ctx.guided}
+            g={guided}
             step={step}
             index={stepIdx}
             total={ctx.steps.length}
@@ -1370,7 +1370,7 @@ const FileSection = memo(function FileSection({
             onToggle={() => onMarkdownChange(f.filename, !showMarkdown)}
           />
         ) : null}
-        <ViewedToggle viewed={read} disabled={!read && ctx.composing?.path === f.filename} onToggle={() => onToggleViewed(f.filename)} />
+        <ViewedToggle viewed={viewed} disabled={!viewed && ctx.composing?.path === f.filename} onToggle={() => onToggleViewed(f.filename)} />
       </header>
       {deleted && (!open || !f.patch) ? (
         <p className="px-3 py-2 text-[12.5px] text-ink-3">This file was deleted.</p>
@@ -1449,7 +1449,7 @@ const FileSection = memo(function FileSection({
               : undefined
           }
         />
-      ) : read ? null : (
+      ) : viewed ? null : (
         <button
           type="button"
           onClick={() => onOpenChange(f.filename, true)}

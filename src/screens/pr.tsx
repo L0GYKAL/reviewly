@@ -683,6 +683,14 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
     [shownFiles, current, jumpTo, order, guided.plan, guided.step, guided.nextIndex, jumpToStep],
   );
 
+  const openCommitPull = useCallback(
+    (number: number) => void navigate({
+      to: "/pr/$owner/$repo/$number",
+      params: { owner: ref.owner, repo: ref.repo, number: String(number) },
+      search: { from: origin },
+    }),
+    [navigate, ref, origin],
+  );
   const setFileState = useCallback(
     (path: string, open: boolean, isViewed: boolean) =>
       updateReview(prKey, (review) => {
@@ -2020,13 +2028,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
                 ),
               ).catch((e) => toast.fail("Couldn’t open the editor", e));
             }}
-            onCommitPr={branch ? undefined : (n) =>
-              void navigate({
-                to: "/pr/$owner/$repo/$number",
-                params: { owner: ref.owner, repo: ref.repo, number: String(n) },
-                search: { from: origin },
-              })
-            }
+            onCommitPr={branch ? undefined : openCommitPull}
             briefingReach={
               reach
                 ? {
