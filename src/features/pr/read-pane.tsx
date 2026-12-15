@@ -1279,7 +1279,7 @@ const FileSection = memo(function FileSection({
       className="min-w-0 after:block after:h-8 after:content-['']"
     >
       {/* Keep the gap inside the sticky boundary so the next file pushes this header away. */}
-      <header className="group/file sticky top-0 z-10 flex h-9 items-center gap-3 border-y border-hair bg-page px-1">
+      <header className="sticky top-0 z-10 flex h-9 items-center gap-2 border-y border-hair bg-page px-1">
         {!deleted || f.patch ? (
           <FileCollapseToggle
             open={open}
@@ -1287,36 +1287,42 @@ const FileSection = memo(function FileSection({
             onToggle={() => onOpenChange(f.filename, !open)}
           />
         ) : null}
-        <span className="mono min-w-0 flex-1 truncate text-[12.5px] text-ink">{f.filename}</span>
-        {f.previous_filename ? (
-          <span className="mono truncate text-[11px] text-ink-3">was {f.previous_filename}</span>
-        ) : null}
-        <CopyFilePathButton path={f.filename} />
-        <span className="flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/file:opacity-100">
-          {!ctx.localBranch ? <>
-          <IconButton
-            size={6}
-            label="Copy a permalink at this commit"
-            onClick={() => copyFileDetail(permalink, "Permalink copied")}
-          >
-            <Link2 className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-          <IconButton size={6} label="Open on GitHub" onClick={() => safeOpenUrl(permalink)}>
-            <ExternalLink className="size-3.5" strokeWidth={1.75} />
-          </IconButton>
-          </> : null}
+        <span className="mono min-w-0 truncate text-[12.5px] text-ink" title={f.filename}>
+          {f.filename}
         </span>
-        <span className="tnum text-[11px]">
+        <span className="flex shrink-0 items-center gap-0.5">
+          <CopyFilePathButton path={f.filename} />
+          {!ctx.localBranch ? (
+            <>
+              <IconButton
+                size={6}
+                label="Copy a permalink at this commit"
+                onClick={() => copyFileDetail(permalink, "Permalink copied")}
+              >
+                <Link2 className="size-3.5" strokeWidth={1.75} />
+              </IconButton>
+              <IconButton size={6} label="Open on GitHub" onClick={() => safeOpenUrl(permalink)}>
+                <ExternalLink className="size-3.5" strokeWidth={1.75} />
+              </IconButton>
+            </>
+          ) : null}
+          {canPreviewMarkdown(f) ? (
+            <MarkdownPreviewToggle
+              active={showMarkdown}
+              disabled={ctx.composing?.path === f.filename}
+              onToggle={() => onMarkdownChange(f.filename, !showMarkdown)}
+            />
+          ) : null}
+        </span>
+        {f.previous_filename ? (
+          <span className="min-w-0 truncate text-[11px] text-ink-3" title={f.previous_filename}>
+            was {f.previous_filename}
+          </span>
+        ) : null}
+        <span className="tnum ml-auto shrink-0 text-[11px]">
           {f.additions ? <span className="text-add">+{f.additions}</span> : null}{" "}
           {f.deletions ? <span className="text-del">−{f.deletions}</span> : null}
         </span>
-        {canPreviewMarkdown(f) ? (
-          <MarkdownPreviewToggle
-            active={showMarkdown}
-            disabled={ctx.composing?.path === f.filename}
-            onToggle={() => onMarkdownChange(f.filename, !showMarkdown)}
-          />
-        ) : null}
         <ViewedToggle viewed={viewed} disabled={!viewed && ctx.composing?.path === f.filename} onToggle={() => onToggleViewed(f.filename)} />
       </header>
       {deleted && (!open || !f.patch) ? (
