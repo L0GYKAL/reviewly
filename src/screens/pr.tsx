@@ -41,6 +41,7 @@ import { age } from "@/features/list/row";
 import { BranchReviewMenu, copyPullLink, MoreMenu } from "@/features/pr/actions";
 import { prContext } from "@/features/pr/ai";
 import { anchorDraft, commentVersion, formatInlineDrafts, mapDraft } from "@/features/pr/branch-review";
+import { reserveDraftPublication } from "@/features/pr/offline-drafts";
 import { BranchReviewLink, currentPullDiff } from "@/features/pr/branch-review-link";
 import { AskDrawer, useAskRunning } from "@/features/pr/ask";
 import { AutoFixButton } from "@/features/pr/autofix";
@@ -704,13 +705,13 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   }, [current]);
   const addDraft = useCallback(
     (d: Omit<Draft, "key">) => {
-      const draft = { ...d, key: crypto.randomUUID() };
+      const draft = { ...d, key: crypto.randomUUID(), login: branch ? undefined : auth.viewer?.login.toLowerCase() };
       updateReview(prKey, (r) => ({
         ...r,
-        drafts: [...r.drafts, branch && revision ? anchorDraft(draft, files, revision) : draft],
+        drafts: [...r.drafts, revision ? anchorDraft(draft, files, revision, !branch) : draft],
       }));
     },
-    [branch, files, prKey, revision],
+    [auth.viewer?.login, branch, files, prKey, revision],
   );
   const changeDraft = useCallback(
     (key: string, body: string) =>
@@ -938,6 +939,17 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       }
       const selected = drafts.filter((draft) => selectedKeys.has(draft.key) && !draft.needsPlacement);
       if (!revision) return;
+      const release = reserveDraftPublication(prKey);
+      if (!release) {
+        toast.say("A draft review is already being sent");
+        return;
+      }
+      if (getReview(prKey).pendingDraftPublication && !window.confirm(
+        "Reviewly could not confirm an earlier automatic submission. Check GitHub before sending these comments again. Send this review now?",
+      )) {
+        release();
+        return;
+      }
       setBusy(true);
       try {
         if (selected.some((draft) => draft.anchor)) {
@@ -971,6 +983,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
         );
         updateReview(prKey, (r) => ({
           ...r,
+          pendingDraftPublication: undefined,
           drafts: r.drafts.filter((d) => !selectedKeys.has(d.key) || !selected.some((sent) => sent.key === d.key)),
           body: "",
           event: null,
@@ -1017,6 +1030,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       } catch (e) {
         toast.fail("The review didn’t go up", e);
       } finally {
+        release();
         setBusy(false);
       }
     },

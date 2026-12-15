@@ -490,6 +490,12 @@ export function SettingsContent() {
                 onChange={(v) => set("confirmBeforeSubmit", v)}
               />
               <Toggle
+                label="Publish saved PR drafts on reconnect"
+                hint="Sends saved inline PR drafts to GitHub as comments when the connection returns. Drafts that need a new line stay on this device."
+                checked={prefs.publishDraftsOnReconnect}
+                onChange={(v) => set("publishDraftsOnReconnect", v)}
+              />
+              <Toggle
                 label="Enable check reruns"
                 hint="Allows reruns from the Checks tab. A fine-grained token needs Actions write access for that repository."
                 checked={prefs.actionsReruns}
