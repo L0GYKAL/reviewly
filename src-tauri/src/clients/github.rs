@@ -581,12 +581,23 @@ pub async fn list_reviews(
     number: u64,
 ) -> AppResult<Vec<Review>> {
     let url = format!("{API}/repos/{owner}/{repo}/pulls/{number}/reviews");
-    let res = auth_request(state, token, reqwest::Method::GET, &url)
-        .query(&[("per_page", "100")])
-        .send()
-        .await?;
-    let res = check(res).await?;
-    Ok(res.json().await?)
+    let mut reviews = Vec::new();
+    for page in 1u32.. {
+        let res = auth_request(state, token, reqwest::Method::GET, &url)
+            .query(&[("per_page", 100), ("page", page)])
+            .send()
+            .await?;
+        let res = check(res).await?;
+        let has_more = res.headers().get(reqwest::header::LINK)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|link| link.contains("rel=\"next\""));
+        let batch: Vec<Review> = res.json().await?;
+        reviews.extend(batch);
+        if !has_more {
+            break;
+        }
+    }
+    Ok(reviews)
 }
 
 pub async fn list_review_comments(

@@ -79,6 +79,7 @@ export const Prefs = Schema.Struct({
   autoReadyOnReview: Schema.Boolean,
   /** One more step before a review goes up. */
   confirmBeforeSubmit: Schema.Boolean,
+  publishDraftsOnReconnect: Schema.Boolean,
   actionsReruns: Schema.Boolean,
   /** The Dock icon, on macOS. */
   appIcon: Schema.Literals(["white", "black"]),
@@ -153,6 +154,7 @@ const defaultPrefs: Prefs = {
   reviewSkills: [],
   autoReadyOnReview: false,
   confirmBeforeSubmit: false,
+  publishDraftsOnReconnect: true,
   actionsReruns: false,
   appIcon: "white",
   landing: "inbox",

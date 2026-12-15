@@ -243,6 +243,7 @@ export function ThreadView({
 
 export interface Draft {
   readonly anchor?: DraftAnchor;
+  readonly login?: string;
   readonly needsPlacement?: boolean;
   readonly key: string;
   readonly path: string;

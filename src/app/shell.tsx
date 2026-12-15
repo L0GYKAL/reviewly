@@ -11,6 +11,7 @@ import { KeysDialog } from "@/app/keys-dialog";
 import { onboarding } from "@/app/onboarding";
 import { overlays, useOverlays } from "@/app/overlays";
 import { Palette } from "@/app/palette";
+import { usePublishDraftsOnReconnect } from "@/app/publish-pr-drafts";
 import { usePrSync } from "@/app/pr-sync";
 import { Rail } from "@/app/rail";
 import { ReviewTabs } from "@/app/review-tabs";
@@ -134,6 +135,7 @@ function MainShell() {
   const { offline, checking, retry } = useAuthBootstrap();
   useBackendSettingsSync();
   usePrSync();
+  usePublishDraftsOnReconnect();
   useDockInboxBadge();
   useBackendEvents();
   useClipboardSniff();

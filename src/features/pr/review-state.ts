@@ -19,6 +19,7 @@ const Draft = Schema.Struct({
   line: Schema.Number,
   startLine: Schema.optionalKey(Schema.Number),
   body: Schema.String,
+  login: Schema.optionalKey(Schema.String),
   anchor: Schema.optionalKey(Schema.Struct({
     head: Schema.String,
     base: Schema.String,
@@ -54,6 +55,11 @@ const PrReview = Schema.Struct({
   viewedBaseSha: Schema.optionalKey(Schema.String),
   fileFolds: Schema.optionalKey(Schema.Record(Schema.String, FileFold)),
   drafts: Schema.Array(Draft),
+  pendingDraftPublication: Schema.optionalKey(Schema.Struct({
+    id: Schema.String,
+    login: Schema.String,
+    drafts: Schema.Array(Draft),
+  })),
   body: Schema.String,
   event: Schema.NullOr(ReviewEvent),
   /** Where the read was scrolled to when you left. */
