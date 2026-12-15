@@ -293,7 +293,6 @@ export function ReadPane({
   const headerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [listOffset, setListOffset] = useState(0);
-  const [ribbonPath, setRibbonPath] = useState<string | null>(null);
   const [markdownPreviews, setMarkdownPreviews] = useState<ReadonlySet<string>>(() =>
     markdownPreviewsInSession.get(comparisonKey) ?? new Set(),
   );
@@ -307,7 +306,6 @@ export function ReadPane({
     [files],
   );
   const restoreIndex = restoring?.file == null ? undefined : fileIndex.get(restoring.file);
-  const ribbonIndex = ribbonPath == null ? undefined : fileIndex.get(ribbonPath);
   const reasons = useMemo(
     () => files.map((file) => (hideNoise ? classify(file as unknown as PullFile) : null)),
     [files, hideNoise],
@@ -444,7 +442,6 @@ export function ReadPane({
     const top = viewport.top;
     const toLayoutPixels = viewport.height ? root.offsetHeight / viewport.height : 1;
     let position: ReviewScroll = { top: root.scrollTop };
-    let ribbon: string | null = null;
     const list = listRef.current;
     if (fileView && list) {
       for (const item of list.children) {
@@ -453,14 +450,9 @@ export function ReadPane({
         const file = files[Number((item as HTMLElement).dataset.index)];
         if (!file) continue;
         position = { ...position, file: file.filename, offset: (top - bounds.top) * toLayoutPixels };
-        const section = item.querySelector("[data-file]");
-        const heading = section?.firstElementChild;
-        if (section && heading && heading.getBoundingClientRect().bottom <= top &&
-            section.getBoundingClientRect().bottom > top) ribbon = file.filename;
         break;
       }
     }
-    setRibbonPath(ribbon);
     // A scroll can happen before the virtual list renders its new range.
     // Keep the last file anchor rather than replacing it with an estimate.
     if (fileView && list && !position.file) {
@@ -469,13 +461,6 @@ export function ReadPane({
     }
     return position;
   }, [fileView, files]);
-
-  useLayoutEffect(() => {
-    const root = scrollRef.current;
-    if (!root) return;
-    const frame = requestAnimationFrame(() => readViewport(root));
-    return () => cancelAnimationFrame(frame);
-  }, [currentPath, fileFolds, listOffset, readViewport, scrollRef, viewportKey, viewportWidth]);
 
   const rememberPosition = (root: HTMLDivElement) => {
     const position = readViewport(root);
@@ -732,45 +717,6 @@ export function ReadPane({
           positionOf={positionOf}
         />
       ) : null}
-      {fileView && ribbonPath && ribbonIndex != null ? (
-        <header
-          aria-label="Current file"
-          className="flex h-9 shrink-0 items-center gap-3 border-b border-hair bg-desk px-4"
-        >
-          {files[ribbonIndex].status !== "removed" || files[ribbonIndex].patch ? (
-            <FileCollapseToggle
-              open={isFileOpen(ribbonIndex)}
-              disabled={composing?.path === ribbonPath}
-              onToggle={() => {
-                const open = !isFileOpen(ribbonIndex);
-                setFileOpen(ribbonPath, open);
-                if (!open) requestAnimationFrame(() => reveal(ribbonPath));
-              }}
-            />
-          ) : null}
-          <div className="flex min-w-0 flex-1 items-center gap-1">
-            <span className="mono min-w-0 truncate text-[12.5px] text-ink" title={ribbonPath}>
-              {ribbonPath}
-            </span>
-            <CopyFilePathButton path={ribbonPath} />
-          </div>
-          {canPreviewMarkdown(files[ribbonIndex]) ? (
-            <MarkdownPreviewToggle
-              active={isFileOpen(ribbonIndex) && markdownPreviews.has(ribbonPath)}
-              disabled={composing?.path === ribbonPath}
-              onToggle={() => {
-                setMarkdownPreview(ribbonPath, !(isFileOpen(ribbonIndex) && markdownPreviews.has(ribbonPath)));
-                requestAnimationFrame(() => reveal(ribbonPath));
-              }}
-            />
-          ) : null}
-          <ViewedToggle
-            viewed={viewed.has(ribbonPath)}
-            disabled={!viewed.has(ribbonPath) && composing?.path === ribbonPath}
-            onToggle={() => toggleViewed(ribbonPath)}
-          />
-        </header>
-      ) : null}
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -992,8 +938,8 @@ export function ReadPane({
                     key={item.key}
                     data-index={item.index}
                     ref={virtualizer.measureElement}
-                    className="absolute top-0 left-0 w-full pb-8"
-                    style={{ transform: `translateY(${item.start - listOffset}px)` }}
+                    className="absolute left-0 w-full"
+                    style={{ top: item.start - listOffset }}
                   >
                     {headingFor?.(f.filename)}
                     <FileSection
@@ -1330,9 +1276,10 @@ const FileSection = memo(function FileSection({
     <section
       id={fileAnchor(f.filename)}
       data-file={f.filename}
-      className="min-w-0 border-t border-hair pt-1"
+      className="min-w-0 after:block after:h-8 after:content-['']"
     >
-      <header className="group/file flex h-9 items-center gap-3 bg-page px-1">
+      {/* Keep the gap inside the sticky boundary so the next file pushes this header away. */}
+      <header className="group/file sticky top-0 z-10 flex h-9 items-center gap-3 border-y border-hair bg-page px-1">
         {!deleted || f.patch ? (
           <FileCollapseToggle
             open={open}
@@ -1344,8 +1291,8 @@ const FileSection = memo(function FileSection({
         {f.previous_filename ? (
           <span className="mono truncate text-[11px] text-ink-3">was {f.previous_filename}</span>
         ) : null}
+        <CopyFilePathButton path={f.filename} />
         <span className="flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/file:opacity-100">
-          <CopyFilePathButton path={f.filename} />
           {!ctx.localBranch ? <>
           <IconButton
             size={6}
