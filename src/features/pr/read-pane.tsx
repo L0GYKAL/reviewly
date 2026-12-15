@@ -402,9 +402,10 @@ export function ReadPane({
     const root = scrollRef.current;
     if (!list || !root || (view !== "files" && view !== "guided")) return;
     const measure = () => {
-      const rr = root.getBoundingClientRect();
       setViewportWidth(root.clientWidth);
-      setListOffset(list.getBoundingClientRect().top - rr.top + root.scrollTop);
+      // The positioned scroll container is the list's offset parent. This stays in layout
+      // pixels under zoom, like scrollTop and the virtualizer's item measurements.
+      setListOffset(list.offsetTop);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -425,15 +426,19 @@ export function ReadPane({
         root.scrollTop = restoring?.top ?? 0;
         return;
       }
+      const viewport = root.getBoundingClientRect();
+      const toLayoutPixels = viewport.height ? root.offsetHeight / viewport.height : 1;
       const fileBounds = file.getBoundingClientRect();
-      const offset = Math.max(0, Math.min(restoring?.offset ?? 0, fileBounds.height - 1));
-      root.scrollTop += fileBounds.top - root.getBoundingClientRect().top + offset;
+      const offset = Math.max(0, Math.min(restoring?.offset ?? 0, fileBounds.height * toLayoutPixels - 1));
+      root.scrollTop += (fileBounds.top - viewport.top) * toLayoutPixels + offset;
     });
     return () => cancelAnimationFrame(frame);
   }, [listOffset, restoreIndex, restoring?.offset, restoring?.top, reviewReady, scrollRef, viewportKey]);
 
   const readViewport = useCallback((root: HTMLDivElement): ReviewScroll | null => {
-    const top = root.getBoundingClientRect().top;
+    const viewport = root.getBoundingClientRect();
+    const top = viewport.top;
+    const toLayoutPixels = viewport.height ? root.offsetHeight / viewport.height : 1;
     let position: ReviewScroll = { top: root.scrollTop };
     let ribbon: string | null = null;
     const list = listRef.current;
@@ -443,7 +448,7 @@ export function ReadPane({
         if (bounds.top > top || bounds.bottom <= top) continue;
         const file = files[Number((item as HTMLElement).dataset.index)];
         if (!file) continue;
-        position = { ...position, file: file.filename, offset: top - bounds.top };
+        position = { ...position, file: file.filename, offset: (top - bounds.top) * toLayoutPixels };
         const section = item.querySelector("[data-file]");
         const heading = section?.firstElementChild;
         if (section && heading && heading.getBoundingClientRect().bottom <= top &&
@@ -778,7 +783,7 @@ export function ReadPane({
           });
         }}
         data-review-scroll
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-page scrollbar-thin"
+        className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-page scrollbar-thin"
       >
         <div ref={headerRef}>{header}</div>
         <div
