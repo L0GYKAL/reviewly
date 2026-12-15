@@ -26,12 +26,12 @@ export const isTyping = (t: EventTarget | null) =>
     t.closest('[role="dialog"]') !== null);
 
 /** Chords like "mod+k", "shift+?", "j", "escape". */
-export function chord(e: KeyboardEvent): string {
+export function chord(e: KeyboardEvent, includeLetterShift = false): string {
   const parts: string[] = [];
   if (e.metaKey || e.ctrlKey) parts.push("mod");
   if (e.altKey) parts.push("alt");
-  if (e.shiftKey && e.key.length > 1) parts.push("shift");
-  parts.push(e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase());
+  if (e.shiftKey && (includeLetterShift || e.key.length > 1)) parts.push("shift");
+  parts.push(e.key.toLowerCase());
   return parts.join("+");
 }
 

@@ -1,5 +1,5 @@
 import { Pencil, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import {
   AlertDialog,
@@ -13,10 +13,10 @@ import {
 import type * as S from "@/effect/schema";
 import type { PrRef } from "@/effect/services/GitHub";
 import { age } from "@/features/list/row";
-import { githubLinkMarkdown } from "@/lib/pr-links";
 import { cn } from "@/lib/utils";
 
 import type { DraftAnchor } from "./branch-review";
+import { CommentTextarea } from "./comment-textarea";
 import { Markdown } from "./markdown";
 import type { Thread } from "./model";
 import { Reactions } from "./reactions";
@@ -45,10 +45,6 @@ export function Composer({
   const [body, setBody] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [secondaryBusy, setSecondaryBusy] = useState(false);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (autoFocus) ref.current?.focus();
-  }, [autoFocus]);
   const send = async () => {
     if (!body.trim() || busy) return;
     setBusy(true);
@@ -70,10 +66,11 @@ export function Composer({
   };
   return (
     <div className="grid gap-2">
-      <textarea
-        ref={ref}
+      <CommentTextarea
+        autoFocus={autoFocus}
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onChange={setBody}
+        formatGithubLinks
         placeholder={placeholder}
         rows={3}
         className="selectable w-full resize-y rounded-md border border-input bg-sink px-2.5 py-1.5 font-sans text-[13px] leading-[1.5] text-ink outline-none placeholder:text-ink-3 focus:border-edge"
@@ -86,23 +83,6 @@ export function Composer({
             e.preventDefault();
             onCancel();
           }
-          e.stopPropagation();
-        }}
-        onPaste={(e) => {
-          // A GitHub link pasted bare becomes a link with a name: owner/repo#123.
-          const text = e.clipboardData.getData("text/plain").trim();
-          const md = /^https?:\/\/[^/]+\//.test(text) ? githubLinkMarkdown(text) : null;
-          const el = ref.current;
-          if (!md || !el) return;
-          e.preventDefault();
-          const a = el.selectionStart;
-          const b = el.selectionEnd;
-          const selected = body.slice(a, b);
-          const insert = selected ? `[${selected}](${text})` : md;
-          setBody(body.slice(0, a) + insert + body.slice(b));
-          requestAnimationFrame(() => {
-            el.selectionStart = el.selectionEnd = a + insert.length;
-          });
         }}
       />
       <div className="flex items-center gap-2">

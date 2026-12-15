@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Schema } from "effect";
 
 import { persistedStore, useStore } from "@/effect/store";
+import { DEFAULT_COMMENT_SHORTCUTS } from "@/lib/comment-shortcuts";
 import { storageKey } from "@/lib/demo";
 import { APP_STORE } from "@/lib/edition";
 
@@ -46,6 +47,7 @@ export const Prefs = Schema.Struct({
   splitDiff: Schema.Boolean,
   autoMarkViewedOnScroll: Schema.Boolean,
   threadsBeside: Schema.Boolean,
+  commentShortcuts: Schema.Struct({ undo: Schema.String, redo: Schema.String }),
   filesOrder: Schema.Literals(["path", "layer", "guided"]),
   /** A file counts as read once its end has been on screen. */
   hideWhitespace: Schema.Boolean,
@@ -131,6 +133,7 @@ const defaultPrefs: Prefs = {
   splitDiff: false,
   autoMarkViewedOnScroll: false,
   threadsBeside: false,
+  commentShortcuts: DEFAULT_COMMENT_SHORTCUTS,
   filesOrder: "path",
   hideWhitespace: false,
   wrapLines: true,

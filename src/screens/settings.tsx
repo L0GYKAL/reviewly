@@ -20,6 +20,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { REVIEW_THEMES } from "@/app/appearance";
+import { chord } from "@/app/keys";
 import { settingsCategoryStore, useSettingsCategory } from "@/app/settings-navigation";
 import { type TeamsBillingAccount, useTeamsBilling, useTeamsPlan } from "@/app/teams-billing";
 import { useTitleSlot } from "@/app/title-slot";
@@ -73,6 +74,11 @@ import { Teams, useTeams } from "@/effect/services/Teams";
 import { isNative } from "@/effect/Tauri";
 import { StackHopperArcade } from "@/features/arcade/stack-hopper";
 import { FastLaneSettings } from "@/features/fast-lane-settings";
+import {
+  canAssignCommentShortcut,
+  commentShortcutLabel,
+  DEFAULT_COMMENT_SHORTCUTS,
+} from "@/lib/comment-shortcuts";
 import { isDemo, setDemo } from "@/lib/demo";
 import { APP_STORE } from "@/lib/edition";
 import { safeOpenUrl } from "@/lib/ui";
@@ -521,6 +527,10 @@ export function SettingsContent() {
               </Field>
             </Section>
 
+            <CommentShortcutSettings
+              shortcuts={prefs.commentShortcuts}
+              onChange={(value) => set("commentShortcuts", value)}
+            />
             <p className="settings-autosave">
               <Check size={12} />
               Changes apply automatically.
@@ -1465,6 +1475,84 @@ function IntegrationRow({
               : "Server setup"}
       </Button>
     </div>
+  );
+}
+
+function CommentShortcutSettings({
+  shortcuts,
+  onChange,
+}: {
+  shortcuts: Prefs["commentShortcuts"];
+  onChange: (value: Prefs["commentShortcuts"]) => void;
+}) {
+  const [recording, setRecording] = useState<keyof typeof shortcuts | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const defaultShortcuts =
+    shortcuts.undo === DEFAULT_COMMENT_SHORTCUTS.undo &&
+    shortcuts.redo === DEFAULT_COMMENT_SHORTCUTS.redo;
+
+  return (
+    <Section title="Comment shortcuts" blurb="These shortcuts apply while editing a review comment.">
+      {(["undo", "redo"] as const).map((action) => {
+        const label = action === "undo" ? "Undo comment edit" : "Redo comment edit";
+        const active = recording === action;
+        return (
+          <Field key={action} label={label}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={active ? `Recording shortcut for ${label}` : `${label}, ${commentShortcutLabel(shortcuts[action])}`}
+              aria-pressed={active}
+              onClick={() => {
+                setRecording(active ? null : action);
+                setFeedback("");
+              }}
+              onBlur={() => {
+                setRecording(null);
+                setFeedback("");
+              }}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (!active || event.key === "Tab") return;
+                event.preventDefault();
+                if (event.key === "Escape") {
+                  setRecording(null);
+                  setFeedback("");
+                  return;
+                }
+                if (event.repeat || ["Control", "Meta", "Alt", "Shift"].includes(event.key)) return;
+                const shortcut = chord(event.nativeEvent, true);
+                if (event.getModifierState("AltGraph") || !canAssignCommentShortcut(shortcut)) {
+                  setFeedback("Press a letter or number with Ctrl, Command, or Alt.");
+                  return;
+                }
+                if (shortcuts[action === "undo" ? "redo" : "undo"] === shortcut) {
+                  setFeedback("Undo and redo need different shortcuts.");
+                  return;
+                }
+                onChange({ ...shortcuts, [action]: shortcut });
+                setRecording(null);
+                setFeedback("");
+              }}
+            >
+              {active ? "Press shortcut…" : <kbd>{commentShortcutLabel(shortcuts[action])}</kbd>}
+            </Button>
+          </Field>
+        );
+      })}
+      {feedback ? <p role="status" className="text-xs text-ink-2">{feedback}</p> : null}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="self-start"
+        disabled={defaultShortcuts}
+        onClick={() => onChange(DEFAULT_COMMENT_SHORTCUTS)}
+      >
+        Reset comment shortcuts
+      </Button>
+    </Section>
   );
 }
 

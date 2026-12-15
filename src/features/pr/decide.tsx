@@ -22,6 +22,7 @@ import {
 import type { ReviewEvent } from "@/effect/services/GitHub";
 import { cn } from "@/lib/utils";
 
+import { CommentTextarea } from "./comment-textarea";
 import { Composer, type Draft } from "./thread";
 
 const EVENTS: ReadonlyArray<{ value: ReviewEvent; label: string; verb: string }> = [
@@ -142,10 +143,10 @@ export function SubmitDialog({
               </Button>
             ))}
           </div>
-          <textarea
+          <CommentTextarea
             value={body}
             aria-label="Review summary"
-            onChange={(e) => onBodyChange(e.target.value)}
+            onChange={onBodyChange}
             autoFocus
             rows={5}
             placeholder={
@@ -161,7 +162,6 @@ export function SubmitDialog({
                 e.preventDefault();
                 send();
               }
-              e.stopPropagation();
             }}
           />
           {drafts.length ? (
