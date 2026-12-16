@@ -440,7 +440,8 @@ function DiffChunk({ count, cols, scrollRef, pinned, children }: {
   useLayoutEffect(() => {
     const node = body.current;
     if (!show || !node) return;
-    const measure = () => { height.current = node.getBoundingClientRect().height; };
+    // The placeholder needs layout pixels. A zoomed client rect would apply the scale twice.
+    const measure = () => { height.current = node.offsetHeight; };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);

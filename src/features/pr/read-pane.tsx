@@ -728,6 +728,8 @@ export function ReadPane({
           });
         }}
         data-review-scroll
+        // WebKit can anchor to recycled diff rows and undo a user scroll. The virtualizer handles file resizing.
+        style={fileView ? { overflowAnchor: "none" } : undefined}
         className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-page scrollbar-thin"
       >
         <div ref={headerRef}>{header}</div>
