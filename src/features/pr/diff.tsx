@@ -289,7 +289,7 @@ export function Diff({
     let control = null;
     if (batch > 0 && (fileLines || onNeedFullText)) {
       control = requested > 0 && !fileLines ? (
-        <tr className="bg-sink">
+        <tr data-context-control className="bg-sink">
           <td colSpan={cols} className="px-3 py-0.5 text-[11.5px] text-ink-3">
             {fullText === null ? "The file isn’t available at this commit." : "Loading the file…"}
           </td>
@@ -565,7 +565,7 @@ function GapRow({
   onExpand: () => void;
 }) {
   return (
-    <tr className="bg-sink">
+    <tr data-context-control className="bg-sink">
       <td colSpan={cols} className="px-3 py-0 font-sans text-[11.5px]">
         <button
           type="button"

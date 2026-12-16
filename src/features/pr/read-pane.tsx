@@ -56,10 +56,42 @@ import {
 import {
   type DiffHit,
   estimateFileHeight,
+  fileReadingPercent,
   hunkStarts,
   lineFraction,
   shouldFoldLargeDiff,
 } from "./virtual-diff";
+
+// Share the pane's scroll frame. Read layout before writing, and never update
+// React state, review storage, or the scroll position for reading progress.
+function paintReadingProgress(root: HTMLElement, list: HTMLElement) {
+  const viewport = root.getBoundingClientRect();
+  const changes: Array<{ meter: HTMLElement; percent: number }> = [];
+  for (const item of list.children) {
+    const section = item.lastElementChild;
+    const header = section?.firstElementChild;
+    const body = header?.nextElementSibling;
+    if (!header || !body) continue;
+    const box = header.getBoundingClientRect();
+    if (box.bottom <= viewport.top || box.top >= viewport.bottom) continue;
+    const meter = header.querySelector<HTMLElement>("[data-reading-progress]");
+    if (!meter) continue;
+    // The final expand button is below the last readable line. Walk the
+    // table edge only, even for a diff with thousands of rows.
+    const table = body.firstElementChild;
+    const last = table?.tagName === "TABLE" ? table.lastElementChild?.lastElementChild : null;
+    const content = body.getBoundingClientRect();
+    const bottom = last?.hasAttribute("data-context-control") ? last.getBoundingClientRect().top : content.bottom;
+    const start = viewport.top + box.height;
+    const percent = fileReadingPercent(content.top - start, bottom - start, viewport.bottom - start);
+    if (meter.getAttribute("aria-valuenow") !== String(percent)) changes.push({ meter, percent });
+  }
+  for (const { meter, percent } of changes) {
+    meter.setAttribute("aria-valuenow", String(percent));
+    meter.style.setProperty("--read", String(percent / 100));
+    meter.firstElementChild!.textContent = `${percent}%`;
+  }
+}
 
 /** Where a comment is being written: one line, or a range ending at `line`. */
 export interface Composing {
@@ -423,10 +455,12 @@ export function ReadPane({
       // The positioned scroll container is the list's offset parent. This stays in layout
       // pixels under zoom, like scrollTop and the virtualizer's item measurements.
       setListOffset(list.offsetTop);
+      paintReadingProgress(root, list);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(root);
+    observer.observe(list);
     if (headerRef.current) observer.observe(headerRef.current);
     if (list.parentElement) observer.observe(list.parentElement);
     return () => observer.disconnect();
@@ -777,6 +811,7 @@ export function ReadPane({
           if (captureFrame.current != null) cancelAnimationFrame(captureFrame.current);
           captureFrame.current = requestAnimationFrame(() => {
             captureFrame.current = undefined;
+            if (fileView && listRef.current) paintReadingProgress(root, listRef.current);
             rememberPosition(root);
           });
         }}
@@ -1388,9 +1423,26 @@ const FileSection = memo(function FileSection({
             was {f.previous_filename}
           </span>
         ) : null}
-        <span className="tnum ml-auto shrink-0 text-[11px]">
-          {f.additions ? <span className="text-add">+{f.additions}</span> : null}{" "}
-          {f.deletions ? <span className="text-del">−{f.deletions}</span> : null}
+        <span className="tnum ml-auto flex shrink-0 items-center gap-2 text-[11px]">
+          {open && (
+            <span
+              data-reading-progress
+              role="progressbar"
+              aria-label={`Reading position in ${f.filename}`}
+              aria-valuenow={0}
+              title="Scroll position in the expanded diff"
+              className="text-ink-2"
+            >
+              <span className="inline-block w-[4ch] text-right">0%</span>
+              <span className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-hair">
+                <span className="block h-full origin-left bg-blue-500" style={{ transform: "scaleX(var(--read, 0))" }} />
+              </span>
+            </span>
+          )}
+          <span>
+            {f.additions ? <span className="text-add">+{f.additions}</span> : null}{" "}
+            {f.deletions ? <span className="text-del">−{f.deletions}</span> : null}
+          </span>
         </span>
         <ViewedToggle viewed={viewed} disabled={!viewed && ctx.composing?.path === f.filename} onToggle={() => onToggleViewed(f.filename)} />
       </header>

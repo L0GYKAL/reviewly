@@ -7,6 +7,18 @@ export interface DiffHit {
   readonly line: number;
 }
 
+/** Distances in the rendered diff, excluding the file header and inter-file gap. */
+export function fileReadingPercent(top: number, bottom: number, viewportHeight: number): number {
+  const height = bottom - top;
+  if (height <= 0 || viewportHeight <= 0 || top >= viewportHeight) return 0;
+  if (bottom <= viewportHeight + 0.5) return 100;
+  // A short diff can be read in full before its header sticks.
+  const fraction = height <= viewportHeight
+    ? (viewportHeight - top) / height
+    : -top / (height - viewportHeight);
+  return Math.max(0, Math.min(99, Math.round(fraction * 100)));
+}
+
 const ROW_HEIGHT = 20;
 const FILE_CHROME = 42;
 export const LARGE_DIFF_LINES = 2_500;

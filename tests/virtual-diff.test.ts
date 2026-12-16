@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { PullFile } from "../src/effect/schema";
 import {
   estimateFileHeight,
+  fileReadingPercent,
   findDiffHits,
   hunkStarts,
   LARGE_DIFF_LINES,
@@ -60,5 +61,24 @@ describe("virtual diff model", () => {
   test("defaults to collapsed above 200 changed lines", () => {
     expect(shouldFoldLargeDiff({ ...changed, changes: 200 })).toBe(false);
     expect(shouldFoldLargeDiff({ ...changed, changes: 201 })).toBe(true);
+  });
+});
+
+describe("file reading position", () => {
+  test("tracks the current viewport in either direction and finishes only at the bottom", () => {
+    expect([100, 0, -300, -599, -600, -150].map((top) =>
+      fileReadingPercent(top, top + 1000, 400))).toEqual([0, 0, 50, 99, 100, 25]);
+  });
+
+  test("uses only displayed height when context expands or wraps", () => {
+    expect(fileReadingPercent(-200, 600, 400)).toBe(50);
+    expect(fileReadingPercent(-200, 1000, 400)).toBe(25);
+    expect(fileReadingPercent(-250, 750, 500)).toBe(50);
+  });
+
+  test("short files fill as they enter the pane", () => {
+    expect(fileReadingPercent(400, 600, 400)).toBe(0);
+    expect(fileReadingPercent(300, 500, 400)).toBe(50);
+    expect(fileReadingPercent(200, 400, 400)).toBe(100);
   });
 });
