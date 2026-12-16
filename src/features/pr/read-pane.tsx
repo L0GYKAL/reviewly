@@ -292,6 +292,18 @@ export function ReadPane({
   const steps = useMemo(() => guided.plan?.steps ?? [], [guided.plan]);
   const headerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const collapseFloor = useRef(0);
+  const reserveViewport = useCallback((top: number) => {
+    const content = contentRef.current;
+    if (!content) return;
+    // Near the last file, leave just enough space below it to avoid a browser
+    // scroll clamp. Release that space as the reader scrolls back up.
+    collapseFloor.current = top;
+    const extra = Math.ceil(top - content.offsetTop);
+    content.style.minHeight = extra > 0 ? `calc(100% + ${extra}px)` : "";
+  }, []);
+  useLayoutEffect(() => reserveViewport(0), [reserveViewport, viewportKey]);
   const [listOffset, setListOffset] = useState(0);
   const [markdownPreviews, setMarkdownPreviews] = useState<ReadonlySet<string>>(() =>
     markdownPreviewsInSession.get(comparisonKey) ?? new Set(),
@@ -630,8 +642,22 @@ export function ReadPane({
     if (index == null) return;
     const mark = !getReview(comparisonKey).viewed.includes(path);
     if (mark && composing?.path === path) return;
+    const root = scrollRef.current;
+    const section = listRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] [data-file]`);
+    const item = virtualizer.getVirtualItems().find((item) => item.index === index);
+    if (mark && root && section && item && isFileOpen(index)) {
+      // The section starts after any layer heading inside the positioned item.
+      // Both offsets use layout pixels even when the review is zoomed.
+      const start = item.start + section.offsetTop;
+      if (item.end > root.scrollTop && start < root.scrollTop + root.clientHeight) {
+        const top = Math.min(root.scrollTop, start);
+        virtualizer.cancelScroll();
+        if (root.scrollHeight - section.offsetHeight < top + root.clientHeight) reserveViewport(top);
+        if (top < root.scrollTop) root.scrollTop = top;
+      }
+    }
     setFileOpen(path, !mark && files[index].status !== "removed", mark);
-  }, [comparisonKey, composing?.path, fileIndex, files, setFileOpen]);
+  }, [comparisonKey, composing?.path, fileIndex, files, isFileOpen, reserveViewport, scrollRef, setFileOpen, virtualizer]);
 
   const stepVirtualHunk = useCallback(
     (direction: number) => {
@@ -747,6 +773,7 @@ export function ReadPane({
         ref={scrollRef}
         onScroll={(event) => {
           const root = event.currentTarget;
+          if (collapseFloor.current > root.scrollTop) reserveViewport(root.scrollTop);
           if (captureFrame.current != null) cancelAnimationFrame(captureFrame.current);
           captureFrame.current = requestAnimationFrame(() => {
             captureFrame.current = undefined;
@@ -760,6 +787,7 @@ export function ReadPane({
       >
         <div ref={headerRef}>{header}</div>
         <div
+          ref={contentRef}
           className={cn(
             "mx-auto px-8 pt-6 pb-24",
             (view === "files" || view === "guided") && "min-h-full",
