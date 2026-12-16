@@ -1,11 +1,16 @@
 import { safeOpenUrl } from "@/lib/ui";
 import { cn } from "@/lib/utils";
+import type { Root } from "hast";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { Attachment, isAttachmentUrl } from "./attachment";
+import remarkParse from "remark-parse";
+import remarkRehype from "remark-rehype";
+import { unified } from "unified";
+import { mergeMarkdownBlocks, previousMarkdown } from "./markdown-changes";
 import { MermaidDiagram } from "./mermaid-diagram";
 
 const schema = {
@@ -61,24 +66,36 @@ const DocumentPre: NonNullable<Components["pre"]> = ({ node, children, ...props 
   return <pre {...props}>{children}</pre>;
 };
 
+const previousDocument = unified().use(remarkParse).use(remarkGfm)
+  .use(remarkRehype, { allowDangerousHtml: true }).use(rehypeRaw).use(rehypeSanitize, schema);
+
 /** GitHub-flavoured markdown, sanitised, in the page's own type. Links open outside. */
 export function Markdown({
   children,
   className,
   resolveUrl,
   renderMermaid,
+  reviewPatch,
 }: {
   children: string | null | undefined;
   className?: string;
   resolveUrl?: UrlTransform;
   renderMermaid?: boolean;
+  reviewPatch?: string | null;
 }) {
-  if (!children?.trim()) return null;
+  const previous = reviewPatch ? previousMarkdown(children ?? "", reviewPatch) : undefined;
+  if (previous === null) return <p role="status">Markdown doesn’t match the review patch. Refresh the review to load the current version.</p>;
+  if (!children?.trim() && !previous?.source.trim()) return null;
+  const compare = () => (tree: Root) => {
+    if (!previous) return;
+    const old = previousDocument.runSync(previousDocument.parse(previous.source));
+    mergeMarkdownBlocks(tree, old, previous.oldLine);
+  };
   return (
     <div className={cn("selectable prose-reviewly text-[13px] leading-[1.55] text-ink", className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, schema]]}
+        rehypePlugins={[rehypeRaw, [rehypeSanitize, schema], ...(previous ? [compare] : [])]}
         components={{ a: A, img: Img, table: Table, ...(renderMermaid ? { pre: DocumentPre } : {}) }}
         urlTransform={resolveUrl ? (url, key, node) => defaultUrlTransform(resolveUrl(url, key, node) ?? url) : undefined}
       >

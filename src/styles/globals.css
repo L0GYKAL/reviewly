@@ -385,6 +385,17 @@
   color: inherit;
 }
 
+.prose-reviewly > [data-change] {
+  margin-block: 0.75em;
+  padding: 0.25em 0.9em;
+  border-left: 3px solid var(--add);
+}
+.prose-reviewly > [data-change="removed"] {
+  border-color: var(--del);
+}
+.prose-reviewly > [data-change] > :first-child { margin-top: 0; }
+.prose-reviewly > [data-change] > :last-child { margin-bottom: 0; }
+
 /* GitHub-flavoured markdown in the page's own type — descriptions, comments,
    the model's answers. Document rhythm: headings that breathe, lists with
    markers, code in a well, tables that scroll. Never a wall. */

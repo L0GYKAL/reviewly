@@ -165,7 +165,7 @@ export class GitHub extends Context.Service<
       head: string,
     ) => Fx<ReadonlyArray<S.PullFile>>;
     /** The whole file at a commit, for unfolding what the patch left out. */
-    readonly fileContent: (owner: string, repo: string, path: string, ref: string) => Fx<string>;
+    readonly fileContent: (owner: string, repo: string, path: string, ref: string, blob?: string) => Fx<string>;
   }
 >()("reviewly/GitHub") {}
 
@@ -403,8 +403,8 @@ export const GitHubLive = Layer.effect(
         t.invoke("gh_merge_async_status", { ...pr(ref), id }, S.MergeAsync),
       compare: (owner, repo, base, head) =>
         t.invoke("gh_compare", { owner, repo, base, head }, Schema.Array(S.PullFile)),
-      fileContent: (owner, repo, path, ref) =>
-        t.invoke("gh_get_file_content", { owner, repo, path, ref }, Schema.String),
+      fileContent: (owner, repo, path, ref, blob) =>
+        t.invoke("gh_get_file_content", { owner, repo, path, ref, blob }, Schema.String),
     };
   }),
 );

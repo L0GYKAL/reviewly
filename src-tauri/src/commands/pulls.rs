@@ -297,21 +297,34 @@ pub async fn gh_get_file_content(
     repo: String,
     path: String,
     r#ref: String,
+    blob: Option<String>,
 ) -> AppResult<String> {
     use base64::Engine;
 
     let token = creds::require_token()?;
-    let url = format!(
-        "{}/repos/{owner}/{repo}/contents/{path}",
-        state.github().api_url
-    );
-    let res = github::auth_request(&state, &token, reqwest::Method::GET, &url)
+    let repo_url = format!("{}/repos/{owner}/{repo}", state.github().api_url);
+    // A pull's file list identifies the exact post-image, even during a
+    // refresh where the pull metadata and files may arrive separately.
+    let request = if let Some(sha) = &blob {
+        if sha.len() != 40 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(AppError::Other("Invalid file object ID".into()));
+        }
+        let url = format!("{repo_url}/git/blobs/{sha}");
+        github::auth_request(&state, &token, reqwest::Method::GET, &url)
+    } else {
+        let url = format!("{repo_url}/contents/{path}");
+        github::auth_request(&state, &token, reqwest::Method::GET, &url)
+            .query(&[("ref", r#ref.as_str())])
+    };
+    let res = request
         .header("Accept", "application/vnd.github+json")
-        .query(&[("ref", r#ref.as_str())])
         .send()
         .await?;
     let res = crate::clients::check(res).await?;
     let v: serde_json::Value = res.json().await?;
+    if blob.is_some() && v["sha"].as_str() != blob.as_deref() {
+        return Err(AppError::Other("Unexpected file version".into()));
+    }
     let encoded = v
         .get("content")
         .and_then(|c| c.as_str())

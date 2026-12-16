@@ -1282,11 +1282,12 @@ const FileSection = memo(function FileSection({
   const rawUrl = githubWebUrl(`${repo}/raw/${ctx.headSha}/${encodedPath}`);
   const [wantFull, setWantFull] = useState(false);
   const [seed, setSeed] = useState<string | null>(null);
+  const blob = canPreviewMarkdown(f) && f.sha && /^[0-9a-f]{40}$/i.test(f.sha) ? f.sha : undefined;
   const full = useEffectQuery(
-    ["file-content", ctx.localBranch && ctx.clone ? ctx.clone : `${ctx.prRef.owner}/${ctx.prRef.repo}`, ctx.headSha, f.filename],
+    ["file-content", ctx.localBranch && ctx.clone ? ctx.clone : `${ctx.prRef.owner}/${ctx.prRef.repo}`, ctx.headSha, f.filename, blob],
     ctx.localBranch && ctx.clone
       ? Effect.flatMap(Git, (g) => g.branchReviewFile(ctx.clone ?? "", ctx.headSha, f.filename))
-      : Effect.flatMap(GitHub, (g) => g.fileContent(ctx.prRef.owner, ctx.prRef.repo, f.filename, ctx.headSha)),
+      : Effect.flatMap(GitHub, (g) => g.fileContent(ctx.prRef.owner, ctx.prRef.repo, f.filename, ctx.headSha, blob)),
     { enabled: wantFull || showMarkdown, staleTime: Number.POSITIVE_INFINITY, retry: false },
   );
   const fullText = !wantFull ? undefined : full.isError ? null : full.data;
@@ -1464,19 +1465,16 @@ const FileSection = memo(function FileSection({
             </div>
           ) : full.data == null ? (
             <p role="status" className="text-[13px] text-ink-2">Loading Markdown…</p>
-          ) : full.data.trim() ? (
-            <Markdown renderMermaid className="mx-auto max-w-[920px]" resolveUrl={ctx.prRef.owner === "local" ? undefined : (url, key) => {
-              if (!url || /^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
-              try {
-                return new URL(url, key === "src" ? rawUrl : permalink).href;
-              } catch {
-                return "";
-              }
-            }}>
-              {full.data}
-            </Markdown>
           ) : (
-            <p className="text-[13px] text-ink-2">This Markdown file is empty.</p>
+            <RenderedDocument
+              key={blob ?? ctx.headSha}
+              text={full.data}
+              patch={f.patch}
+              sha={ctx.headSha}
+              local={ctx.prRef.owner === "local"}
+              permalink={permalink}
+              rawUrl={rawUrl}
+            />
           )}
         </div>
       ) : open ? (
@@ -1542,6 +1540,50 @@ const FileSection = memo(function FileSection({
         </button>
       )}
     </section>
+  );
+});
+
+const RenderedDocument = memo(function RenderedDocument({
+  text, patch, sha, local, permalink, rawUrl,
+}: {
+  text: string;
+  patch: string | null;
+  sha: string;
+  local: boolean;
+  permalink: string;
+  rawUrl: string;
+}) {
+  const [changes, setChanges] = useState(true);
+  return (
+    <div className="mx-auto max-w-[920px]">
+      <div className="mb-4 flex flex-wrap items-center gap-3 text-[12px] text-ink-2">
+        <span title={sha}>Current · {sha.slice(0, 7)}</span>
+        {patch && (
+          <>
+            {changes && (
+              <>
+                <span className="border-l-2 border-del pl-2">Previous</span>
+                <span className="border-l-2 border-add pl-2">New</span>
+              </>
+            )}
+            <Button size="sm" variant="outline" className="ml-auto" onClick={() => setChanges(!changes)}>
+              {changes ? "Show current only" : "Show changes"}
+            </Button>
+          </>
+        )}
+      </div>
+      <Markdown renderMermaid reviewPatch={changes ? patch : null} resolveUrl={local ? undefined : (url, key) => {
+        if (!url || /^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
+        try {
+          return new URL(url, key === "src" ? rawUrl : permalink).href;
+        } catch {
+          return "";
+        }
+      }}>
+        {text}
+      </Markdown>
+      {!text.trim() && <p className="text-[13px] text-ink-2">The current file is empty.</p>}
+    </div>
   );
 });
 
