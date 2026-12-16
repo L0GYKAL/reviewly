@@ -631,6 +631,32 @@ tr[data-current] > td {
   --edge: rgba(255, 255, 255, 0.2);
 }
 
+/* Keep unclassified identifiers neutral against the black canvas. */
+:root[data-theme="oled"] :is(.token.comment, .token.prolog, .token.doctype, .token.cdata) {
+  color: #94aec7;
+}
+:root[data-theme="oled"] .token.punctuation {
+  color: #a3b1c5;
+}
+:root[data-theme="oled"] :is(.token.keyword, .token.atrule, .token.rule, .token.important) {
+  color: #d18fff;
+}
+:root[data-theme="oled"] :is(.token.class-name, .token.builtin, .token.namespace, .token.type, .token.tag, .token.selector) {
+  color: #42d9ff;
+}
+:root[data-theme="oled"] :is(.token.function, .token.function-variable, .token.attr-name, .token.property) {
+  color: #ffda52;
+}
+:root[data-theme="oled"] :is(.token.string, .token.char, .token.attr-value, .token.template-string, .token.url, .token.regex) {
+  color: #55ec97;
+}
+:root[data-theme="oled"] :is(.token.number, .token.boolean, .token.constant, .token.symbol, .token.entity) {
+  color: #ff9852;
+}
+:root[data-theme="oled"] :is(.token.operator, .token.variable) {
+  color: #ff83bc;
+}
+
 :root[data-theme="darcula"] {
   --void: #282828;
   --rail: #313335;
