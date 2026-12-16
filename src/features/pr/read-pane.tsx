@@ -381,6 +381,9 @@ export function ReadPane({
       ])].sort((a, b) => a - b),
     enabled: view === "files" || view === "guided",
   });
+  // Never pull a moving viewport back to compensate for an estimated file height.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, list) =>
+    !list.isScrolling && item.end <= (list.scrollOffset ?? 0);
   const virtualItems = virtualizer.getVirtualItems();
   const fileView = view === "files" || view === "guided";
   const top = virtualizer.scrollOffset ?? 0;
@@ -563,6 +566,27 @@ export function ReadPane({
     },
     [fileGeometry, fileIndex, files],
   );
+  const revealFrame = useRef<number>();
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    const cancelJump = () => {
+      virtualizer.cancelScroll();
+      if (revealFrame.current == null) return;
+      cancelAnimationFrame(revealFrame.current);
+      revealFrame.current = undefined;
+      setTarget(null);
+    };
+    root.addEventListener("wheel", cancelJump, { passive: true });
+    root.addEventListener("touchstart", cancelJump, { passive: true });
+    root.addEventListener("pointerdown", cancelJump);
+    return () => {
+      root.removeEventListener("wheel", cancelJump);
+      root.removeEventListener("touchstart", cancelJump);
+      root.removeEventListener("pointerdown", cancelJump);
+      if (revealFrame.current != null) cancelAnimationFrame(revealFrame.current);
+    };
+  }, [scrollRef, virtualizer]);
   const reveal = useCallback(
     (
       path: string,
@@ -574,6 +598,7 @@ export function ReadPane({
       const index = fileIndex.get(path);
       if (index == null) return;
       const request = { path, line: side != null && line != null ? { side, line } : null };
+      if (revealFrame.current != null) cancelAnimationFrame(revealFrame.current);
       setTarget(request);
       const clearTarget = () => setTarget((current) => current === request ? null : current);
       if (side != null && line != null) {
@@ -583,6 +608,7 @@ export function ReadPane({
       virtualizer.scrollToIndex(index, { align });
       let attempts = 0;
       const finish = () => {
+        revealFrame.current = undefined;
         const id =
           side != null && line != null ? lineId(fileAnchor(path), side, line) : fileAnchor(path);
         const element = document.getElementById(id);
@@ -592,10 +618,10 @@ export function ReadPane({
           requestAnimationFrame(clearTarget);
           return;
         }
-        if (attempts++ < 12) requestAnimationFrame(finish);
+        if (attempts++ < 12) revealFrame.current = requestAnimationFrame(finish);
         else clearTarget();
       };
-      requestAnimationFrame(finish);
+      revealFrame.current = requestAnimationFrame(finish);
     },
     [fileIndex, isFileOpen, setFileOpen, setMarkdownPreview, virtualizer],
   );
@@ -729,7 +755,7 @@ export function ReadPane({
         }}
         data-review-scroll
         // WebKit can anchor to recycled diff rows and undo a user scroll. The virtualizer handles file resizing.
-        style={fileView ? { overflowAnchor: "none" } : undefined}
+        style={fileView ? { overflowAnchor: "none", scrollSnapType: "none" } : undefined}
         className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-page scrollbar-thin"
       >
         <div ref={headerRef}>{header}</div>
@@ -1162,6 +1188,20 @@ const FileSection = memo(function FileSection({
   scrollRef: React.RefObject<HTMLDivElement>;
   targetLine: { side: "L" | "R"; line: number } | null;
 }) {
+  const headerRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const root = scrollRef.current;
+    const header = headerRef.current;
+    if (!root || !header) return;
+    // Hide a clipped outgoing header without changing layout or writing scrollTop.
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry.rootBounds) return;
+      header.style.visibility = entry.boundingClientRect.top < entry.rootBounds.top - 0.5 ? "hidden" : "";
+    }, { root, threshold: [0, 0.98, 1] });
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [scrollRef]);
   const deleted = f.status === "removed";
   const showMarkdown = open && markdown && canPreviewMarkdown(f);
   const repo = `${ctx.prRef.owner}/${ctx.prRef.repo}`;
@@ -1280,8 +1320,7 @@ const FileSection = memo(function FileSection({
       data-file={f.filename}
       className="min-w-0 after:block after:h-8 after:content-['']"
     >
-      {/* Keep the gap inside the sticky boundary so the next file pushes this header away. */}
-      <header className="sticky top-0 z-10 flex h-9 items-center gap-2 border-y border-hair bg-page px-1">
+      <header ref={headerRef} className="sticky top-0 z-10 flex h-9 items-center gap-2 border-y border-hair bg-page px-1">
         {!deleted || f.patch ? (
           <FileCollapseToggle
             open={open}
