@@ -369,27 +369,6 @@ export function ReadPane({
     },
     [fileFolds, files, reasons, viewed],
   );
-  const setFileOpen = useCallback((path: string, open: boolean, isViewed?: boolean) => {
-    measuredSizes.current.delete(path);
-    onFileStateChange(path, open, isViewed ?? getReview(comparisonKey).viewed.includes(path));
-  }, [comparisonKey, onFileStateChange]);
-  const latestFileOpen = useRef(isFileOpen);
-  useLayoutEffect(() => {
-    latestFileOpen.current = isFileOpen;
-  }, [isFileOpen]);
-  const setMarkdownPreview = useCallback((path: string, enabled: boolean) => {
-    const current = markdownPreviewsInSession.get(comparisonKey) ?? markdownPreviews;
-    if (current.has(path) !== enabled) {
-      const next = new Set(current);
-      if (enabled) next.add(path);
-      else next.delete(path);
-      markdownPreviewsInSession.set(comparisonKey, next);
-      setMarkdownPreviews(next);
-    }
-    const index = fileIndex.get(path);
-    if (enabled && index != null && !latestFileOpen.current(index)) setFileOpen(path, true);
-  }, [comparisonKey, fileIndex, markdownPreviews, setFileOpen]);
-
   const [target, setTarget] = useState<{
     path: string;
     line: { side: "L" | "R"; line: number } | null;
@@ -430,6 +409,46 @@ export function ReadPane({
   // Never pull a moving viewport back to compensate for an estimated file height.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, list) =>
     !list.isScrolling && item.end <= (list.scrollOffset ?? 0);
+  const latestFileOpen = useRef(isFileOpen);
+  useLayoutEffect(() => {
+    latestFileOpen.current = isFileOpen;
+  }, [isFileOpen]);
+  const setFileOpen = useCallback((path: string, open: boolean, isViewed?: boolean) => {
+    // Mark viewed and the manual chevron must anchor the same way. A previous
+    // end-of-list collapse may still reserve space beyond the new last file.
+    const index = fileIndex.get(path);
+    const root = scrollRef.current;
+    const list = listRef.current;
+    if (!open && root && list && index != null && latestFileOpen.current(index)) {
+      const section = list.querySelector<HTMLElement>(`[data-index="${index}"] > [data-file]`);
+      const item = virtualizer.getVirtualItems().find((item) => item.index === index);
+      if (section && item && item.end > root.scrollTop) {
+        const start = item.start + section.offsetTop;
+        if (start < root.scrollTop + root.clientHeight) {
+          const top = Math.min(root.scrollTop, start);
+          virtualizer.cancelScroll();
+          const remaining = list.offsetTop + list.offsetHeight - section.offsetHeight;
+          reserveViewport(remaining < top + root.clientHeight ? top : 0);
+          if (top < root.scrollTop) root.scrollTop = top;
+        }
+      }
+    }
+    measuredSizes.current.delete(path);
+    onFileStateChange(path, open, isViewed ?? getReview(comparisonKey).viewed.includes(path));
+  }, [comparisonKey, fileIndex, onFileStateChange, reserveViewport, scrollRef, virtualizer]);
+  const setMarkdownPreview = useCallback((path: string, enabled: boolean) => {
+    const current = markdownPreviewsInSession.get(comparisonKey) ?? markdownPreviews;
+    if (current.has(path) !== enabled) {
+      const next = new Set(current);
+      if (enabled) next.add(path);
+      else next.delete(path);
+      markdownPreviewsInSession.set(comparisonKey, next);
+      setMarkdownPreviews(next);
+    }
+    const index = fileIndex.get(path);
+    if (enabled && index != null && !latestFileOpen.current(index)) setFileOpen(path, true);
+  }, [comparisonKey, fileIndex, markdownPreviews, setFileOpen]);
+
   const virtualItems = virtualizer.getVirtualItems();
   const fileView = view === "files" || view === "guided";
   const top = virtualizer.scrollOffset ?? 0;
@@ -678,22 +697,8 @@ export function ReadPane({
     if (index == null) return;
     const mark = !getReview(comparisonKey).viewed.includes(path);
     if (mark && composing?.path === path) return;
-    const root = scrollRef.current;
-    const section = listRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] [data-file]`);
-    const item = virtualizer.getVirtualItems().find((item) => item.index === index);
-    if (mark && root && section && item && isFileOpen(index)) {
-      // The section starts after any layer heading inside the positioned item.
-      // Both offsets use layout pixels even when the review is zoomed.
-      const start = item.start + section.offsetTop;
-      if (item.end > root.scrollTop && start < root.scrollTop + root.clientHeight) {
-        const top = Math.min(root.scrollTop, start);
-        virtualizer.cancelScroll();
-        if (root.scrollHeight - section.offsetHeight < top + root.clientHeight) reserveViewport(top);
-        if (top < root.scrollTop) root.scrollTop = top;
-      }
-    }
     setFileOpen(path, !mark && files[index].status !== "removed", mark);
-  }, [comparisonKey, composing?.path, fileIndex, files, isFileOpen, reserveViewport, scrollRef, setFileOpen, virtualizer]);
+  }, [comparisonKey, composing?.path, fileIndex, files, setFileOpen]);
 
   const stepVirtualHunk = useCallback(
     (direction: number) => {
