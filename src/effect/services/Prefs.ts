@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Schema } from "effect";
 
 import { persistedStore, useStore } from "@/effect/store";
+import { CODE_SIZES, DEFAULT_CODE_SIZE } from "@/lib/code-size";
 import { DEFAULT_COMMENT_SHORTCUTS } from "@/lib/comment-shortcuts";
 import { storageKey } from "@/lib/demo";
 import { APP_STORE } from "@/lib/edition";
@@ -108,13 +109,14 @@ export const Prefs = Schema.Struct({
     "clouds",
     "teams",
   ]),
-  /** Webview zoom factor; 1 is the design size. */
   diffAppearance: Schema.Struct({
     mode: Schema.Literals(["default", "vivid", "custom"]),
     added: Schema.String,
     removed: Schema.String,
   }),
+  /** Webview zoom factor; 1 is the design size. */
   zoom: Schema.Number,
+  codeSize: Schema.Literals(CODE_SIZES),
   /** The version whose release notes you have seen. */
   lastSeenVersion: Schema.String,
   /** Column widths you dragged, in px. */
@@ -169,6 +171,7 @@ const defaultPrefs: Prefs = {
   appearance: "dark",
   diffAppearance: { mode: "default", added: "#4ade80", removed: "#fb7185" },
   zoom: 1,
+  codeSize: DEFAULT_CODE_SIZE,
   lastSeenVersion: "",
   filesWidth: 256,
   askWidth: 400,

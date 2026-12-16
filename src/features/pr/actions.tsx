@@ -28,6 +28,7 @@ import { Git } from "@/effect/services/Git";
 import { GitHub, type MergeMethod, type PrRef } from "@/effect/services/GitHub";
 import { prefsStore, usePrefs } from "@/effect/services/Prefs";
 import { copyNamedLink } from "@/lib/clipboard";
+import { codeSizeOptions } from "@/lib/code-size";
 import { syncPrs } from "@/lib/pr-sync";
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
@@ -72,6 +73,7 @@ function ReviewActionsTrigger({ disabled }: { disabled?: boolean }) {
 
 function ReviewDisplayOptions() {
   const hideWhitespace = usePrefs((p) => p.hideWhitespace);
+  const codeSize = usePrefs((p) => p.codeSize);
   const wrapLines = usePrefs((p) => p.wrapLines);
   return (
     <>
@@ -89,6 +91,21 @@ function ReviewDisplayOptions() {
       >
         Wrap long lines
       </MenuCheckboxItem>
+      <MenuSub>
+        <MenuSubTrigger>Code size · {codeSize}px</MenuSubTrigger>
+        <MenuSubPopup className="border-edge bg-popover text-[13px]">
+          {codeSizeOptions.map(({ size, label }) => (
+            <MenuCheckboxItem
+              key={size}
+              checked={size === codeSize}
+              closeOnClick
+              onCheckedChange={() => prefsStore.update((p) => ({ ...p, codeSize: size }))}
+            >
+              {label}
+            </MenuCheckboxItem>
+          ))}
+        </MenuSubPopup>
+      </MenuSub>
     </>
   );
 }

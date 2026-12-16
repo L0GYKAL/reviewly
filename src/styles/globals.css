@@ -314,6 +314,18 @@
   }
 }
 
+.diff-code-cell,
+.diff-code-gutter {
+  font-size: var(--code-size);
+  line-height: var(--code-line);
+}
+.diff-code-gutter {
+  font-size: min(11px, var(--code-size));
+}
+.diff-code-comment {
+  font-size: min(12px, var(--code-size));
+}
+
 /* ── Code: Prism tokens in the diff. Content, not chrome, so it may have colour —
    muted, close in lightness, so the add/del tints underneath still read first. */
 .token.comment,

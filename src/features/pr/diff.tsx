@@ -1,5 +1,5 @@
 import { UnfoldVertical } from "lucide-react";
-import { Fragment, memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, Fragment, memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   type DiffLine,
@@ -13,6 +13,7 @@ import {
 import { intraPairs, markRanges, type Range } from "@/lib/intra";
 import { detectLanguage, highlightLine } from "@/lib/lang";
 import { cn } from "@/lib/utils";
+import { useCodeMetrics } from "./use-code-metrics";
 
 /**
  * One file's patch: unified or split, numbered, highlighted, with a slot under
@@ -102,6 +103,7 @@ export function Diff({
   targetLine,
   aside,
 }: DiffProps) {
+  const { fontSize, lineHeight } = useCodeMetrics();
   // No patch, but the file at the head: shown whole, every line a context line you can comment on.
   const [wantWhole, setWantWhole] = useState(false);
   const wholeFile = useMemo<Hunk | null>(() => {
@@ -233,7 +235,7 @@ export function Diff({
     return <p className="px-4 py-3 text-[12.5px] text-ink-3">Only whitespace changed.</p>;
 
   const cols = split ? 4 : 3;
-  const codeCls = wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre";
+  const codeCls = cn("diff-code-cell", wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre");
   const gapWindows = gaps.map((gap, i) => {
     const requested = expanded.get(gap) ?? 0;
     const end = fileLines ? Math.min(gap.toNew ?? fileLines.length, fileLines.length) : gap.toNew;
@@ -311,7 +313,7 @@ export function Diff({
             return line >= first && line < first + length;
           });
           return (
-            <DiffChunk key={firstLine} count={length} cols={cols} scrollRef={scrollRef} pinned={pinned}>
+            <DiffChunk lineHeight={lineHeight} key={firstLine} count={length} cols={cols} scrollRef={scrollRef} pinned={pinned}>
               {() => contextRows(gap, firstLine, length)}
             </DiffChunk>
           );
@@ -338,7 +340,7 @@ export function Diff({
         ? splitRows[i].slice(start, start + count).some((row) => matchesLine(row.left?.oldLine ?? null, row.right?.newLine ?? null))
         : hunk.lines.slice(start, start + count).some((row) => matchesLine(row.oldLine, row.newLine)));
       return (
-        <DiffChunk key={index} count={count} cols={cols} scrollRef={scrollRef} pinned={pinned}>
+        <DiffChunk lineHeight={lineHeight} key={index} count={count} cols={cols} scrollRef={scrollRef} pinned={pinned}>
           {() => renderHunk(hunk, i, start, count)}
         </DiffChunk>
       );
@@ -353,6 +355,7 @@ export function Diff({
           windowed && wrap && "table-fixed",
           drag ? "select-none" : "selectable",
         )}
+        style={{ "--code-size": `${fontSize}px`, "--code-line": `${lineHeight}px` } as CSSProperties}
         translate="no"
       >
         {windowed && wrap ? (
@@ -420,7 +423,8 @@ function observeChunk(root: Element, chunk: Element, onChange: (visible: boolean
 }
 
 /** Keep the measured height when the code rows leave the review viewport. */
-function DiffChunk({ count, cols, scrollRef, pinned, children }: {
+function DiffChunk({ count, cols, lineHeight, scrollRef, pinned, children }: {
+  lineHeight: number;
   count: number;
   cols: number;
   scrollRef: DiffProps["scrollRef"];
@@ -428,7 +432,7 @@ function DiffChunk({ count, cols, scrollRef, pinned, children }: {
   children: () => ReactNode;
 }) {
   const body = useRef<HTMLTableSectionElement>(null);
-  const height = useRef<number>();
+  const height = useRef<{ lineHeight: number; pixels: number }>();
   const [visible, setVisible] = useState(false);
   const show = visible || pinned;
   useLayoutEffect(() => {
@@ -441,16 +445,16 @@ function DiffChunk({ count, cols, scrollRef, pinned, children }: {
     const node = body.current;
     if (!show || !node) return;
     // The placeholder needs layout pixels. A zoomed client rect would apply the scale twice.
-    const measure = () => { height.current = node.offsetHeight; };
+    const measure = () => { height.current = { lineHeight, pixels: node.offsetHeight }; };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [show]);
+  }, [show, lineHeight]);
   return (
     <tbody ref={body}>
       {show ? children() : (
-        <tr aria-hidden="true"><td colSpan={cols} style={{ height: height.current ?? count * 20 }} /></tr>
+        <tr aria-hidden="true"><td colSpan={cols} style={{ height: height.current?.lineHeight === lineHeight ? height.current.pixels : count * lineHeight }} /></tr>
       )}
     </tbody>
   );
@@ -481,7 +485,7 @@ const rowCls = (kind: DiffLine["kind"]) =>
         ? "bg-sink text-ink-3"
         : "";
 const gutterCls =
-  "tnum w-[46px] select-none bg-sink pr-2 text-right align-top text-[11px] text-ink-3";
+  "diff-code-gutter tnum w-[46px] select-none bg-sink pr-2 text-right align-top text-ink-3";
 
 /** In unified view a row shows two numbers but is one line to comment on: the label is one, the anchor the other. */
 function GutterLabel({
@@ -602,7 +606,7 @@ function Plus({
       aria-label="Comment on this line (drag for a range)"
       onMouseDown={(e) => pick.begin(e, side, n)}
       onClick={(e) => pick.tap(e, side, n)}
-      className="invisible mx-1 grid size-4 cursor-row-resize place-items-center rounded-[3px] border border-edge bg-raise text-[12px] leading-none text-ink-2 hover:bg-ink hover:text-[#141414] group-hover:visible"
+      className="diff-code-comment invisible mx-1 grid size-4 max-h-full cursor-row-resize place-items-center rounded-[3px] border border-edge bg-raise text-[12px] leading-none text-ink-2 hover:bg-ink hover:text-[#141414] group-hover:visible"
     >
       +
     </button>
@@ -669,7 +673,7 @@ function ContextRows({
                 data-side="R"
                 data-sel={pick.sel("R", r.newLine) || undefined}
               >
-                <span className="inline-flex w-5 items-center">
+                <span className="inline-flex h-[var(--code-line)] w-5 items-center align-top">
                   <Plus side="R" n={r.newLine} pick={pick} enabled />
                 </span>
                 <Code text={r.text} lang={lang} />
@@ -689,7 +693,7 @@ function ContextRows({
               <GutterLabel label={r.oldLine} side="R" n={r.newLine} pick={pick} />
               <Gutter side="R" n={r.newLine} pick={pick} enabled />
               <td className={cn("pr-4 pl-1 align-top", codeCls)}>
-                <span className="inline-flex w-5 items-center">
+                <span className="inline-flex h-[var(--code-line)] w-5 items-center align-top">
                   <Plus side="R" n={r.newLine} pick={pick} enabled />
                 </span>
                 <span className="mr-2 inline-block w-2 text-ink-3"> </span>
@@ -736,7 +740,7 @@ function UnifiedHunk({
               <GutterLabel label={l.oldLine} side={side} n={n} pick={pick} enabled={!!onComment} />
               <GutterLabel label={l.newLine} side={side} n={n} pick={pick} enabled={!!onComment} />
               <td className={cn("pr-4 pl-1 align-top", codeCls)}>
-                <span className="inline-flex w-5 items-center">
+                <span className="inline-flex h-[var(--code-line)] w-5 items-center align-top">
                   <Plus side={side} n={n} pick={pick} enabled={!!onComment} />
                 </span>
                 <span
@@ -791,7 +795,7 @@ function SplitHunk({
         >
           {l ? (
             <>
-              <span className="inline-flex w-5 items-center">
+              <span className="inline-flex h-[var(--code-line)] w-5 items-center align-top">
                 <Plus side={side} n={n} pick={pick} enabled={!!onComment} />
               </span>
               <Code text={l.text} lang={lang} ranges={intra.get(l)} />

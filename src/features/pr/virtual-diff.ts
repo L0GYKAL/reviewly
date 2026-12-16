@@ -51,7 +51,7 @@ export function shouldFoldLargeDiff(file: S.PullFile): boolean {
 }
 
 /** A cheap first measurement; TanStack Virtual replaces it with the real height once mounted. */
-export function estimateFileHeight(file: S.PullFile, folded: boolean, columns?: number): number {
+export function estimateFileHeight(file: S.PullFile, folded: boolean, columns?: number, lineHeight = ROW_HEIGHT): number {
   if (folded) return 78;
   let rows = patchLineCount(file) || 2;
   if (columns && file.patch) {
@@ -64,7 +64,7 @@ export function estimateFileHeight(file: S.PullFile, folded: boolean, columns?: 
       wrappedRows.set(file, { columns, rows });
     }
   }
-  return FILE_CHROME + Math.max(2, rows) * ROW_HEIGHT;
+  return FILE_CHROME + Math.max(2, rows) * lineHeight;
 }
 
 /** Approximate a line inside an unmounted file closely enough to order minimap and keyboard targets. */

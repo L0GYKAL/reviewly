@@ -53,6 +53,7 @@ import {
   DraftView,
   ThreadView,
 } from "./thread";
+import { useCodeMetrics } from "./use-code-metrics";
 import {
   type DiffHit,
   estimateFileHeight,
@@ -341,9 +342,10 @@ export function ReadPane({
     markdownPreviewsInSession.get(comparisonKey) ?? new Set(),
   );
   const [viewportWidth, setViewportWidth] = useState(0);
+  const { fontSize, lineHeight } = useCodeMetrics();
   // The gutters, sign and file padding all take space away from the code columns.
   const columns = wrap && viewportWidth > 0
-    ? Math.max(16, Math.floor((viewportWidth - 190) / (split ? 14.4 : 7.2)))
+    ? Math.max(16, Math.floor((viewportWidth - 190) / (fontSize * (split ? 1.2 : 0.6))))
     : undefined;
   const fileIndex = useMemo(
     () => new Map(files.map((file, index) => [file.filename, index])),
@@ -412,7 +414,7 @@ export function ReadPane({
     count: files.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => {
-      return estimateFileHeight(files[index], !isFileOpen(index), columns) + 32;
+      return estimateFileHeight(files[index], !isFileOpen(index), columns, lineHeight) + 32;
     },
     getItemKey: (index) => files[index]?.filename ?? index,
     overscan: 2,
@@ -440,7 +442,7 @@ export function ReadPane({
   }
   let geometryStart = listOffset;
   const fileGeometry = files.map((file, index) => {
-    const size = measuredSizes.current.get(file.filename) ?? estimateFileHeight(file, !isFileOpen(index), columns) + 32;
+    const size = measuredSizes.current.get(file.filename) ?? estimateFileHeight(file, !isFileOpen(index), columns, lineHeight) + 32;
     const geometry = { start: geometryStart, size, end: geometryStart + size };
     geometryStart += size;
     return geometry;

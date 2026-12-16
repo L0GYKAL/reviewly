@@ -79,6 +79,7 @@ import {
   commentShortcutLabel,
   DEFAULT_COMMENT_SHORTCUTS,
 } from "@/lib/comment-shortcuts";
+import { codeSizeOptions } from "@/lib/code-size";
 import { isDemo, setDemo } from "@/lib/demo";
 import { APP_STORE } from "@/lib/edition";
 import { safeOpenUrl } from "@/lib/ui";
@@ -345,17 +346,26 @@ export function SettingsContent() {
                   />
                 </Field>
               ) : null}
-              <Field label="Size" hint="⌘= and ⌘- on any screen, ⌘0 to come back.">
+              <Field label="UI size" hint="Adjust menus, controls and other interface text.">
                 <Choice
                   inline
                   value={String(prefs.zoom)}
                   onChange={(v) => set("zoom", Number(v))}
                   options={[
+                    { value: "0.8", label: "80%" },
                     { value: "0.9", label: "90%" },
                     { value: "1", label: "100%" },
                     { value: "1.1", label: "110%" },
                     { value: "1.25", label: "125%" },
+                    { value: "1.5", label: "150%" },
                   ]}
+                />
+              </Field>
+              <Field label="Code size" hint="Adjust diff text and line spacing independently of UI size.">
+                <Choice
+                  value={String(prefs.codeSize)}
+                  onChange={(v) => set("codeSize", codeSizeOptions.find((o) => o.value === v)?.size ?? prefs.codeSize)}
+                  options={codeSizeOptions}
                 />
               </Field>
               <Toggle
