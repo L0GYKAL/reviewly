@@ -413,29 +413,30 @@ export function ReadPane({
   useLayoutEffect(() => {
     latestFileOpen.current = isFileOpen;
   }, [isFileOpen]);
-  const setFileOpen = useCallback((path: string, open: boolean, isViewed?: boolean) => {
-    // Mark viewed and the manual chevron must anchor the same way. A previous
-    // end-of-list collapse may still reserve space beyond the new last file.
+  // Anchor only on an explicit file action. Async content and subsequent
+  // scrolling must never pull the reader back to a previous position.
+  const anchorFileHeader = useCallback((path: string) => {
+    measuredSizes.current.delete(path);
     const index = fileIndex.get(path);
     const root = scrollRef.current;
     const list = listRef.current;
-    if (!open && root && list && index != null && latestFileOpen.current(index)) {
-      const section = list.querySelector<HTMLElement>(`[data-index="${index}"] > [data-file]`);
-      const item = virtualizer.getVirtualItems().find((item) => item.index === index);
-      if (section && item && item.end > root.scrollTop) {
-        const start = item.start + section.offsetTop;
-        if (start < root.scrollTop + root.clientHeight) {
-          const top = Math.min(root.scrollTop, start);
-          virtualizer.cancelScroll();
-          const remaining = list.offsetTop + list.offsetHeight - section.offsetHeight;
-          reserveViewport(remaining < top + root.clientHeight ? top : 0);
-          if (top < root.scrollTop) root.scrollTop = top;
-        }
-      }
-    }
-    measuredSizes.current.delete(path);
+    if (!root || !list || index == null) return;
+    const section = list.querySelector<HTMLElement>(`[data-index="${index}"] > [data-file]`);
+    const item = virtualizer.getVirtualItems().find((item) => item.index === index);
+    if (!section || !item || item.end <= root.scrollTop) return;
+    const start = item.start + section.offsetTop;
+    if (start >= root.scrollTop + root.clientHeight) return;
+    const top = Math.min(root.scrollTop, start);
+    virtualizer.cancelScroll();
+    const remaining = list.offsetTop + list.offsetHeight - section.offsetHeight;
+    reserveViewport(remaining < top + root.clientHeight ? top : 0);
+    if (top < root.scrollTop) root.scrollTop = top;
+  }, [fileIndex, reserveViewport, scrollRef, virtualizer]);
+  const setFileOpen = useCallback((path: string, open: boolean, isViewed?: boolean) => {
+    const index = fileIndex.get(path);
+    if (index != null && open !== latestFileOpen.current(index)) anchorFileHeader(path);
     onFileStateChange(path, open, isViewed ?? getReview(comparisonKey).viewed.includes(path));
-  }, [comparisonKey, fileIndex, onFileStateChange, reserveViewport, scrollRef, virtualizer]);
+  }, [anchorFileHeader, comparisonKey, fileIndex, onFileStateChange]);
   const setMarkdownPreview = useCallback((path: string, enabled: boolean) => {
     const current = markdownPreviewsInSession.get(comparisonKey) ?? markdownPreviews;
     if (current.has(path) !== enabled) {
@@ -1046,6 +1047,7 @@ export function ReadPane({
                       ctx={ctx}
                       open={open}
                       viewed={viewed.has(f.filename)}
+                      onAnchor={anchorFileHeader}
                       onOpenChange={setFileOpen}
                       onToggleViewed={toggleViewed}
                       markdown={markdownPreviews.has(f.filename)}
@@ -1239,6 +1241,7 @@ const FileSection = memo(function FileSection({
   ctx,
   open,
   viewed,
+  onAnchor,
   onOpenChange,
   onToggleViewed,
   markdown,
@@ -1251,6 +1254,7 @@ const FileSection = memo(function FileSection({
   ctx: FileCtx;
   open: boolean;
   viewed: boolean;
+  onAnchor: (path: string) => void;
   onOpenChange: (path: string, open: boolean) => void;
   onToggleViewed: (path: string) => void;
   markdown: boolean;
@@ -1272,6 +1276,7 @@ const FileSection = memo(function FileSection({
     observer.observe(header);
     return () => observer.disconnect();
   }, [scrollRef]);
+  const anchorHeader = useCallback(() => onAnchor(f.filename), [onAnchor, f.filename]);
   const deleted = f.status === "removed";
   const showMarkdown = open && markdown && canPreviewMarkdown(f);
   const repo = `${ctx.prRef.owner}/${ctx.prRef.repo}`;
@@ -1422,7 +1427,10 @@ const FileSection = memo(function FileSection({
             <MarkdownPreviewToggle
               active={showMarkdown}
               disabled={ctx.composing?.path === f.filename}
-              onToggle={() => onMarkdownChange(f.filename, !showMarkdown)}
+              onToggle={() => {
+                if (open) anchorHeader();
+                onMarkdownChange(f.filename, !showMarkdown);
+              }}
             />
           ) : null}
         </span>
@@ -1461,13 +1469,14 @@ const FileSection = memo(function FileSection({
           {full.isError ? (
             <div className="flex items-center gap-3 text-[13px] text-ink-2">
               <span>Couldn’t load this Markdown file.</span>
-              <button type="button" className="underline" onClick={() => void full.refetch()}>Retry</button>
+              <button type="button" className="underline" onClick={() => { anchorHeader(); void full.refetch(); }}>Retry</button>
             </div>
           ) : full.data == null ? (
             <p role="status" className="text-[13px] text-ink-2">Loading Markdown…</p>
           ) : (
             <RenderedDocument
               key={blob ?? ctx.headSha}
+              onAnchor={anchorHeader}
               text={full.data}
               patch={f.patch}
               sha={ctx.headSha}
@@ -1513,7 +1522,10 @@ const FileSection = memo(function FileSection({
           fullText={fullText}
           scrollRef={scrollRef}
           targetLine={targetLine}
-          onNeedFullText={deleted ? undefined : () => setWantFull(true)}
+          onNeedFullText={deleted ? undefined : () => {
+            if (!f.patch) anchorHeader();
+            setWantFull(true);
+          }}
           aside={
             ctx.clone
               ? (hunk) => (
@@ -1544,8 +1556,9 @@ const FileSection = memo(function FileSection({
 });
 
 const RenderedDocument = memo(function RenderedDocument({
-  text, patch, sha, local, permalink, rawUrl,
+  text, patch, sha, local, permalink, rawUrl, onAnchor,
 }: {
+  onAnchor: () => void;
   text: string;
   patch: string | null;
   sha: string;
@@ -1566,7 +1579,7 @@ const RenderedDocument = memo(function RenderedDocument({
                 <span className="border-l-2 border-add pl-2">New</span>
               </>
             )}
-            <Button size="sm" variant="outline" className="ml-auto" onClick={() => setChanges(!changes)}>
+            <Button size="sm" variant="outline" className="ml-auto" onClick={() => { onAnchor(); setChanges(!changes); }}>
               {changes ? "Show current only" : "Show changes"}
             </Button>
           </>
