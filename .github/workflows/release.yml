@@ -34,10 +34,6 @@ jobs:
       matrix:
         include:
           # GitHub-hosted Mac (Apple Silicon), universal (arm64 + x86_64).
-          # Hosted runners have a real security session, so signing +
-          # notarization with APPLE_CERTIFICATE work reliably (self-hosted
-          # background runners hit errSecInternalComponent). Release builds are
-          # infrequent, so the 10x macOS billing stays well within the free tier.
           - platform: macos
             runner: macos-latest
             args: "--target universal-apple-darwin"
@@ -153,32 +149,12 @@ jobs:
           # is on, so every build signs the update bundle with this minisign key
           # — its public half lives in tauri.conf.json → plugins.updater.pubkey.
           # Without these the build fails at the bundling step.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.REVIEWLY_FORK_SIGNING_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS code signing + notarization. Used only by the macOS job
-          # (Linux/Windows ignore these). All read from repo secrets, so the
-          # build stays unsigned until you add them — then it signs+notarizes
-          # automatically with no further changes.
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # The cert + private key as a base64 .p12. Tauri imports these into a
-          # fresh temporary keychain it unlocks itself — so signing does NOT
-          # depend on the runner's (background LaunchAgent) login keychain,
-          # which it can't unlock (errSecInternalComponent).
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # Notarization — method A: Apple ID + app-specific password.
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Notarization — method B (recommended): App Store Connect API key.
-          # Whichever set you fill in gets used; the .p8 lives on your Mac and
-          # APPLE_API_KEY_PATH is its absolute path.
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+          # The fork uses ad hoc macOS signing configured in tauri.conf.json.
         with:
           tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: "Reviewly ${{ inputs.tag || github.ref_name }}"
+          releaseName: "Reviewly ${{ inputs.tag || github.ref_name }} · L0GYKAL fork"
           releaseBody: "Download the installer for your platform below."
           releaseDraft: true
           releaseCommitish: ${{ github.sha }}

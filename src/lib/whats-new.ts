@@ -17,6 +17,32 @@ export interface WhatsNewEntry {
  */
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: "1.1.9",
+    date: "2026-12-17",
+    items: [
+      {
+        title: "Review branches, commits and pull requests in tabs",
+        detail:
+          "Keep several reviews open and return to your saved position in each one.",
+      },
+      {
+        title: "Keep reviewing offline",
+        detail:
+          "Read cached pull requests and save inline comments offline. Saved PR drafts publish automatically on reconnect by default. You can turn this off in Settings.",
+      },
+      {
+        title: "Keep your place in the diff",
+        detail:
+          "Sticky file headers show reading progress. Switching Markdown views or marking a file viewed keeps its header anchored.",
+      },
+      {
+        title: "Customize the code view",
+        detail:
+          "Adjust code size independently, choose an OLED theme and compare rendered Markdown with Mermaid diagrams.",
+      },
+    ],
+  },
+  {
     version: "1.1.8",
     date: "2026-11-16",
     items: [
