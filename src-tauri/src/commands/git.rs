@@ -289,7 +289,16 @@ pub async fn git_branches(path: String) -> AppResult<Branches> {
     let current = git(&path, &["branch", "--show-current"])
         .await
         .unwrap_or_default();
-    let out = git(&path, &["branch", "--format=%(refname:short)"]).await?;
+    let out = git(
+        &path,
+        &[
+            "branch",
+            "--sort=refname",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+        ],
+    )
+    .await?;
     let all = out
         .lines()
         .map(str::trim)
@@ -714,19 +723,19 @@ pub async fn gh_list_branches(path: String) -> AppResult<BranchList> {
         &path,
         &[
             "for-each-ref",
-            "--format=%(refname:short)",
+            "--sort=refname",
+            "--sort=-committerdate",
+            "--format=%(refname:strip=3)",
             "refs/remotes/origin",
         ],
     )
     .await?;
-    let mut branches: Vec<String> = raw
+    let branches: Vec<String> = raw
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.ends_with("/HEAD"))
-        .map(|l| l.strip_prefix("origin/").unwrap_or(l).to_string())
+        .filter(|l| !l.is_empty() && *l != "HEAD")
+        .map(String::from)
         .collect();
-    branches.sort();
-    branches.dedup();
     let default = git(
         &path,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
@@ -744,7 +753,7 @@ pub async fn gh_list_branches(path: String) -> AppResult<BranchList> {
             .find(|c| branches.iter().any(|b| b == c))
             .map(String::from)
     })
-    .or_else(|| branches.first().cloned())
+    .or_else(|| branches.iter().min().cloned())
     .unwrap_or_else(|| "main".to_string());
     Ok(BranchList { default, branches })
 }
@@ -1814,6 +1823,7 @@ pub struct BranchReviewRefs {
     current: String,
     default_base: Option<String>,
     refs: Vec<String>,
+    committed_at: HashMap<String, i64>,
     remotes: Vec<BranchReviewRemote>,
 }
 
@@ -1830,11 +1840,14 @@ pub async fn git_branch_review_refs(path: String) -> AppResult<BranchReviewRefs>
     let current = git(&path, &["symbolic-ref", "--quiet", "HEAD"])
         .await
         .unwrap_or_default();
+    let mut committed_at = HashMap::new();
     let refs = git(
         &path,
         &[
             "for-each-ref",
-            "--format=%(refname)%09%(symref)",
+            "--sort=refname",
+            "--sort=-committerdate",
+            "--format=%(refname)%09%(committerdate:unix)%09%(symref)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -1842,8 +1855,16 @@ pub async fn git_branch_review_refs(path: String) -> AppResult<BranchReviewRefs>
     .await?
     .lines()
     .filter_map(|line| {
-        let (name, target) = line.split_once('\t').unwrap_or((line, ""));
-        target.is_empty().then(|| name.to_owned())
+        let mut fields = line.split('\t');
+        let name = fields.next()?;
+        let date = fields.next()?;
+        if !fields.next().unwrap_or_default().is_empty() {
+            return None;
+        }
+        if let Ok(seconds) = date.parse::<i64>() {
+            committed_at.insert(name.to_owned(), seconds);
+        }
+        Some(name.to_owned())
     })
     .collect::<Vec<_>>();
     let default_base = git(
@@ -1877,6 +1898,7 @@ pub async fn git_branch_review_refs(path: String) -> AppResult<BranchReviewRefs>
         current,
         default_base,
         refs,
+        committed_at,
         remotes,
     })
 }

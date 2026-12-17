@@ -56,9 +56,11 @@ export function BranchReviewScreen() {
     const localRefs = refs.data?.refs ?? [];
     const remotes = refs.data?.remotes ?? [];
     const pulls = branchPulls.data ?? [];
-    const unfetched = unfetchedOriginPulls(localRefs, remotes, auth.host, pulls);
+    const { headOptions, unfetched } = unfetchedOriginPulls(
+      localRefs, remotes, auth.host, pulls, refs.data?.committedAt,
+    );
     return {
-      headOptions: [...localRefs, ...unfetched.keys()],
+      headOptions,
       pullTitles: new Map([...branchPullTitles(localRefs, remotes, auth.host, pulls), ...unfetched]),
       unfetchedRefs: new Set(unfetched.keys()),
     };

@@ -166,25 +166,35 @@ export function unfetchedOriginPulls(
   refs: ReadonlyArray<string>,
   remotes: LocalBranchReviewRefs["remotes"],
   host: string,
-  pulls: ReadonlyArray<Pick<PullSummary, "head" | "state" | "title">>,
-): ReadonlyMap<string, ReadonlyArray<string>> {
+  pulls: ReadonlyArray<Pick<PullSummary, "head" | "state" | "title" | "updated_at">>,
+  committedAt: Readonly<Record<string, number>> = {},
+) {
   const origin = remotes.find(({ name }) => name === "origin");
   const slug = origin && githubRemoteSlug(origin.url, host)?.toLowerCase();
   const titles = new Map<string, Set<string>>();
-  if (!slug) return new Map();
+  const touched = new Map(Object.entries(committedAt));
+  if (!slug) return { headOptions: [...refs], unfetched: new Map<string, string[]>() };
 
   const fetched = new Set(refs);
-  for (const { head, state, title } of pulls) {
+  for (const { head, state, title, updated_at } of pulls) {
     if (state !== "open" || !head?.ref || head.ref === "HEAD" ||
         head.repo?.full_name.toLowerCase() !== slug) continue;
 
     const ref = `refs/remotes/origin/${head.ref}`;
     if (fetched.has(ref)) continue;
+    // Until the first fetch there is no Git commit date available locally.
+    const updated = Date.parse(updated_at) / 1000;
+    if (Number.isFinite(updated)) touched.set(ref, Math.max(updated, touched.get(ref) ?? 0));
     const matches = titles.get(ref) ?? new Set<string>();
     matches.add(title);
     titles.set(ref, matches);
   }
-  return new Map([...titles].sort(([a], [b]) => a.localeCompare(b)).map(([ref, matches]) => [ref, [...matches]]));
+  const unfetched = new Map([...titles].map(([ref, matches]) => [ref, [...matches]]));
+  const headOptions = [...refs, ...unfetched.keys()];
+  if (unfetched.size) {
+    headOptions.sort((a, b) => (touched.get(b) ?? 0) - (touched.get(a) ?? 0) || a.localeCompare(b));
+  }
+  return { headOptions, unfetched };
 }
 
 /** A tracked ref only inherits PR titles from its own GitHub remote. */

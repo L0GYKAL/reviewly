@@ -375,6 +375,7 @@ export type PullReviewDiff = typeof PullReviewDiff.Type;
 export const LocalBranchReviewRefs = S.Struct({
   current: S.String,
   defaultBase: S.NullOr(S.String),
+  committedAt: S.optionalKey(S.Record(S.String, S.Number)),
   refs: S.Array(S.String),
   remotes: S.Array(S.Struct({ name: S.String, url: S.String, pushUrl: S.String })),
 });

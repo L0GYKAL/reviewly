@@ -176,7 +176,7 @@ test("discovers an unfetched draft branch by its PR title only when its head is 
     { name: "origin", url: "git@github.com:org/project.git", pushUrl: "git@github.com:org/push-fork.git" },
   ];
   const pull = (ref: string, fullName: string | null, state = "open", title = ref) => ({
-    state, title, draft: true,
+    state, title, draft: true, updated_at: "2026-01-02T00:00:00Z",
     head: { ref, label: `org:${ref}`, sha: "a", repo: fullName ? { full_name: fullName } : null },
   });
   const refs = ["refs/heads/research/topic", "refs/remotes/origin/already-fetched"];
@@ -192,7 +192,12 @@ test("discovers an unfetched draft branch by its PR title only when its head is 
     pull("HEAD", "org/project"),
   ];
 
-  expect([...unfetchedOriginPulls(refs, remotes, "github.com", pulls)]).toEqual([
+  const { headOptions, unfetched } = unfetchedOriginPulls(refs, remotes, "github.com", pulls, {
+    [refs[0]]: Date.parse("2026-01-01T00:00:00Z") / 1000,
+    [refs[1]]: Date.parse("2026-01-03T00:00:00Z") / 1000,
+  });
+  expect(headOptions).toEqual([refs[1], "refs/remotes/origin/research/topic", refs[0]]);
+  expect([...unfetched]).toEqual([
     ["refs/remotes/origin/research/topic", ["Research governance", "Coordinate stock governance"]],
   ]);
 });
