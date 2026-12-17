@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { toLocalId } from "@/lib/local-id";
-import { rememberReviewTab, reviewTabFromHref } from "@/lib/review-tabs";
+import { reopenReview, rememberReviewTab, reviewTabFromHref } from "@/lib/review-tabs";
 
 const repository = toLocalId("/work/project");
 const comparison = (head: string, base: string) =>
@@ -40,4 +40,26 @@ test("commit reviews open independently of their parent PR and other commits", (
   expect(remote?.label).toContain(sha.slice(0, 7));
   expect(remote?.key).not.toBe(pr?.key);
   expect(reviewTabFromHref("/pr/acme/ledger/3/commit/main")).toBeNull();
+});
+
+test("reopens the last tab even with no visible tab bar, then restores previous positions", () => {
+  const pr = reviewTabFromHref("/pr/org/project/20?from=prs")!;
+  const branch = reviewTabFromHref(comparison("refs/heads/fix", "refs/remotes/origin/main"))!;
+  const commit = reviewTabFromHref(`/local/${repository}/commit/${"ab".repeat(20)}`)!;
+  const last = reopenReview([], [{ tab: branch, index: 1 }, { tab: pr, index: 0 }, { tab: commit, index: 0 }])!;
+  expect(last.tabs).toEqual([commit]);
+  const previous = reopenReview(last.tabs, last.closed)!;
+  expect(previous.tab.href).toBe(pr.href);
+  const first = reopenReview(previous.tabs, previous.closed)!;
+  expect(first.tabs).toEqual([pr, branch, commit]);
+  expect(reopenReview(first.tabs, first.closed)).toBeNull();
+});
+
+test("skips a manually reopened PR without duplicating it or replacing its current link", () => {
+  const current = reviewTabFromHref("/pr/org/project/20?from=prs")!;
+  const old = reviewTabFromHref("/pr/Org/project/20?from=inbox")!;
+  const commit = reviewTabFromHref(`/pr/org/project/20/commit/${"ab".repeat(20)}`)!;
+  const next = reopenReview([current], [{ tab: commit, index: 1 }, { tab: old, index: 0 }])!;
+  expect(next.tabs).toEqual([current, commit]);
+  expect(next.closed).toEqual([]);
 });

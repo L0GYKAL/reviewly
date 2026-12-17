@@ -48,6 +48,7 @@ export const Prefs = Schema.Struct({
   splitDiff: Schema.Boolean,
   autoMarkViewedOnScroll: Schema.Boolean,
   threadsBeside: Schema.Boolean,
+  reopenTabShortcut: Schema.String,
   commentShortcuts: Schema.Struct({ undo: Schema.String, redo: Schema.String }),
   filesOrder: Schema.Literals(["path", "layer", "guided"]),
   /** A file counts as read once its end has been on screen. */
@@ -125,6 +126,8 @@ export const Prefs = Schema.Struct({
 });
 export type Prefs = typeof Prefs.Type;
 
+export const DEFAULT_REOPEN_TAB_SHORTCUT = "mod+shift+t";
+
 const defaultPrefs: Prefs = {
   watchedRepos: [],
   pollMinutes: 2,
@@ -135,6 +138,7 @@ const defaultPrefs: Prefs = {
   splitDiff: false,
   autoMarkViewedOnScroll: false,
   threadsBeside: false,
+  reopenTabShortcut: DEFAULT_REOPEN_TAB_SHORTCUT,
   commentShortcuts: DEFAULT_COMMENT_SHORTCUTS,
   filesOrder: "path",
   hideWhitespace: false,

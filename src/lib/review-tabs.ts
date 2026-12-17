@@ -67,3 +67,19 @@ export function rememberReviewTab(tabs: ReadonlyArray<ReviewTab>, next: ReviewTa
   if (existing.href === next.href) return tabs;
   return tabs.map((tab) => tab === existing ? next : tab);
 }
+
+export interface ClosedReview {
+  readonly tab: ReviewTab;
+  readonly index: number;
+}
+
+export function reopenReview(tabs: readonly ReviewTab[], closed: readonly ClosedReview[]) {
+  for (let i = closed.length - 1; i >= 0; i--) {
+    const { tab, index } = closed[i];
+    if (tabs.some((open) => open.key === tab.key)) continue;
+    const next = [...tabs];
+    next.splice(index, 0, tab);
+    return { tab, tabs: next, closed: closed.slice(0, i) };
+  }
+  return null;
+}

@@ -2,16 +2,18 @@ import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, GitPullRequest, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { chord, useKeyScope } from "@/app/keys";
 import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover";
 import { useAuth } from "@/effect/services/Auth";
 import { usePrefs } from "@/effect/services/Prefs";
 import { persistedStore } from "@/effect/store";
 import { APP_STORE } from "@/lib/edition";
-import { rememberReviewTab, type ReviewTab, reviewTabFromHref } from "@/lib/review-tabs";
+import { type ClosedReview, reopenReview, rememberReviewTab, type ReviewTab, reviewTabFromHref } from "@/lib/review-tabs";
 import { cn } from "@/lib/utils";
 
 interface Session {
   readonly account: string;
+  readonly closed: readonly ClosedReview[];
   readonly tabs: ReadonlyArray<ReviewTab>;
 }
 
@@ -22,7 +24,7 @@ const savedTabs = persistedStore<Session | null>("reviewly.open-reviews", null, 
     const tab = reviewTabFromHref(href);
     return tab && !(APP_STORE && tab.localId) ? rememberReviewTab(previous, tab) : previous;
   }, []);
-  return { account: raw.account, tabs };
+  return { account: raw.account, tabs, closed: [] };
 }, (session) => JSON.stringify(session && {
   account: session.account,
   hrefs: session.tabs.map((tab) => tab.href),
@@ -31,6 +33,7 @@ const savedTabs = persistedStore<Session | null>("reviewly.open-reviews", null, 
 export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => void }) {
   const navigate = useNavigate();
   const auth = useAuth();
+  const shortcut = usePrefs((prefs) => prefs.reopenTabShortcut);
   const restore = usePrefs((prefs) => prefs.restoreSession);
   const account = auth.signedIn && !auth.loading
     ? JSON.stringify([auth.host.toLowerCase(), auth.viewer?.login.toLowerCase()])
@@ -48,7 +51,9 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
       const saved = restore ? savedTabs.get() : null;
       const tabs = current?.account === account ? current.tabs : saved?.account === account ? saved.tabs : [];
       const next = active && !(APP_STORE && active.localId) ? rememberReviewTab(tabs, active) : tabs;
-      return current?.account === account && current.tabs === next ? current : { account, tabs: next };
+      if (current?.account === account && current.tabs === next) return current;
+      const closed = current?.account === account ? current.closed : [];
+      return { account, tabs: next, closed: closed.filter(({ tab }) => tab.key !== active?.key) };
     });
   }, [account, active, restore]);
 
@@ -61,14 +66,26 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
   }, [account, restore, session]);
 
   const tabs = session?.account === account ? session?.tabs ?? [] : [];
-  if (!tabs.length) return null;
   const select = (tab: ReviewTab, replace = false) => {
     onSelect();
     void navigate({ href: tab.href, replace });
   };
+  // Keep this scope mounted even after the final tab closes.
+  useKeyScope("review-tabs", (event) => {
+    if (!session || session.account !== account || chord(event, true) !== shortcut) return;
+    if (event.repeat) return true;
+    const restored = reopenReview(tabs, session.closed);
+    if (!restored) return;
+    setSession({ account, tabs: restored.tabs, closed: restored.closed });
+    select(restored.tab);
+    return true;
+  });
+  if (!tabs.length) return null;
   const close = (tab: ReviewTab, index: number) => {
     setSession((current) => current && {
-      ...current, tabs: current.tabs.filter((item) => item.key !== tab.key),
+      ...current,
+      closed: [...current.closed.slice(-19), { tab, index }],
+      tabs: current.tabs.filter((item) => item.key !== tab.key),
     });
     if (active?.key !== tab.key) return;
     const next = tabs[index + 1] ?? tabs[index - 1];

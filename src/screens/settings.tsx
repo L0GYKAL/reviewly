@@ -64,6 +64,7 @@ import { AppSettings } from "@/effect/services/AppSettings";
 import { Auth, useAuth } from "@/effect/services/Auth";
 import { GitHub } from "@/effect/services/GitHub";
 import {
+  DEFAULT_REOPEN_TAB_SHORTCUT,
   type Prefs,
   prefsStore,
   readAheadDestination,
@@ -537,7 +538,9 @@ export function SettingsContent() {
               </Field>
             </Section>
 
-            <CommentShortcutSettings
+            <ReviewShortcutSettings
+              reopen={prefs.reopenTabShortcut}
+              onReopenChange={(value) => set("reopenTabShortcut", value)}
               shortcuts={prefs.commentShortcuts}
               onChange={(value) => set("commentShortcuts", value)}
             />
@@ -1488,23 +1491,29 @@ function IntegrationRow({
   );
 }
 
-function CommentShortcutSettings({
-  shortcuts,
+function ReviewShortcutSettings({
+  reopen,
+  onReopenChange,
+  shortcuts: comments,
   onChange,
 }: {
+  reopen: string;
+  onReopenChange: (value: string) => void;
   shortcuts: Prefs["commentShortcuts"];
   onChange: (value: Prefs["commentShortcuts"]) => void;
 }) {
+  const shortcuts = { ...comments, reopen };
   const [recording, setRecording] = useState<keyof typeof shortcuts | null>(null);
   const [feedback, setFeedback] = useState("");
   const defaultShortcuts =
+    reopen === DEFAULT_REOPEN_TAB_SHORTCUT &&
     shortcuts.undo === DEFAULT_COMMENT_SHORTCUTS.undo &&
     shortcuts.redo === DEFAULT_COMMENT_SHORTCUTS.redo;
 
   return (
-    <Section title="Comment shortcuts" blurb="These shortcuts apply while editing a review comment.">
-      {(["undo", "redo"] as const).map((action) => {
-        const label = action === "undo" ? "Undo comment edit" : "Redo comment edit";
+    <Section title="Review shortcuts" blurb="Undo and redo apply while editing comments. Reopen restores the last closed review tab.">
+      {(["reopen", "undo", "redo"] as const).map((action) => {
+        const label = action === "reopen" ? "Reopen closed tab" : action === "undo" ? "Undo comment edit" : "Redo comment edit";
         const active = recording === action;
         return (
           <Field key={action} label={label}>
@@ -1537,11 +1546,16 @@ function CommentShortcutSettings({
                   setFeedback("Press a letter or number with Ctrl, Command, or Alt.");
                   return;
                 }
-                if (shortcuts[action === "undo" ? "redo" : "undo"] === shortcut) {
-                  setFeedback("Undo and redo need different shortcuts.");
+                if (action === "reopen" && /^mod\+(?:shift\+)?[1-6k]$/.test(shortcut)) {
+                  setFeedback("That shortcut is already used for navigation.");
                   return;
                 }
-                onChange({ ...shortcuts, [action]: shortcut });
+                if (Object.entries(shortcuts).some(([key, value]) => key !== action && value === shortcut)) {
+                  setFeedback("Choose a different shortcut for each action.");
+                  return;
+                }
+                if (action === "reopen") onReopenChange(shortcut);
+                else onChange({ ...comments, [action]: shortcut });
                 setRecording(null);
                 setFeedback("");
               }}
@@ -1558,9 +1572,12 @@ function CommentShortcutSettings({
         size="sm"
         className="self-start"
         disabled={defaultShortcuts}
-        onClick={() => onChange(DEFAULT_COMMENT_SHORTCUTS)}
+        onClick={() => {
+          onReopenChange(DEFAULT_REOPEN_TAB_SHORTCUT);
+          onChange(DEFAULT_COMMENT_SHORTCUTS);
+        }}
       >
-        Reset comment shortcuts
+        Reset review shortcuts
       </Button>
     </Section>
   );
