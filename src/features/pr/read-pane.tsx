@@ -57,42 +57,11 @@ import { useCodeMetrics } from "./use-code-metrics";
 import {
   type DiffHit,
   estimateFileHeight,
-  fileReadingPercent,
   hunkStarts,
   lineFraction,
   shouldFoldLargeDiff,
 } from "./virtual-diff";
-
-// Share the pane's scroll frame. Read layout before writing, and never update
-// React state, review storage, or the scroll position for reading progress.
-function paintReadingProgress(root: HTMLElement, list: HTMLElement) {
-  const viewport = root.getBoundingClientRect();
-  const changes: Array<{ meter: HTMLElement; percent: number }> = [];
-  for (const item of list.children) {
-    const section = item.lastElementChild;
-    const header = section?.firstElementChild;
-    const body = header?.nextElementSibling;
-    if (!header || !body) continue;
-    const box = header.getBoundingClientRect();
-    if (box.bottom <= viewport.top || box.top >= viewport.bottom) continue;
-    const meter = header.querySelector<HTMLElement>("[data-reading-progress]");
-    if (!meter) continue;
-    // The final expand button is below the last readable line. Walk the
-    // table edge only, even for a diff with thousands of rows.
-    const table = body.firstElementChild;
-    const last = table?.tagName === "TABLE" ? table.lastElementChild?.lastElementChild : null;
-    const content = body.getBoundingClientRect();
-    const bottom = last?.hasAttribute("data-context-control") ? last.getBoundingClientRect().top : content.bottom;
-    const start = viewport.top + box.height;
-    const percent = fileReadingPercent(content.top - start, bottom - start, viewport.bottom - start);
-    if (meter.getAttribute("aria-valuenow") !== String(percent)) changes.push({ meter, percent });
-  }
-  for (const { meter, percent } of changes) {
-    meter.setAttribute("aria-valuenow", String(percent));
-    meter.style.setProperty("--read", String(percent / 100));
-    meter.firstElementChild!.textContent = `${percent}%`;
-  }
-}
+import { paintFileHeaders } from "./file-headers";
 
 /** Where a comment is being written: one line, or a range ending at `line`. */
 export interface Composing {
@@ -477,7 +446,7 @@ export function ReadPane({
       // The positioned scroll container is the list's offset parent. This stays in layout
       // pixels under zoom, like scrollTop and the virtualizer's item measurements.
       setListOffset(list.offsetTop);
-      paintReadingProgress(root, list);
+      paintFileHeaders(root, list);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -819,7 +788,7 @@ export function ReadPane({
           if (captureFrame.current != null) cancelAnimationFrame(captureFrame.current);
           captureFrame.current = requestAnimationFrame(() => {
             captureFrame.current = undefined;
-            if (fileView && listRef.current) paintReadingProgress(root, listRef.current);
+            if (fileView && listRef.current) paintFileHeaders(root, listRef.current);
             rememberPosition(root);
           });
         }}
@@ -1262,20 +1231,6 @@ const FileSection = memo(function FileSection({
   scrollRef: React.RefObject<HTMLDivElement>;
   targetLine: { side: "L" | "R"; line: number } | null;
 }) {
-  const headerRef = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const root = scrollRef.current;
-    const header = headerRef.current;
-    if (!root || !header) return;
-    // Hide a clipped outgoing header without changing layout or writing scrollTop.
-    const observer = new IntersectionObserver((entries) => {
-      const entry = entries[entries.length - 1];
-      if (!entry.rootBounds) return;
-      header.style.visibility = entry.boundingClientRect.top < entry.rootBounds.top - 0.5 ? "hidden" : "";
-    }, { root, threshold: [0, 0.98, 1] });
-    observer.observe(header);
-    return () => observer.disconnect();
-  }, [scrollRef]);
   const anchorHeader = useCallback(() => onAnchor(f.filename), [onAnchor, f.filename]);
   const deleted = f.status === "removed";
   const showMarkdown = open && markdown && canPreviewMarkdown(f);
@@ -1396,7 +1351,7 @@ const FileSection = memo(function FileSection({
       data-file={f.filename}
       className="min-w-0 after:block after:h-8 after:content-['']"
     >
-      <header ref={headerRef} className="sticky top-0 z-10 flex h-9 items-center gap-2 border-y border-hair bg-page px-1">
+      <header className="sticky top-0 z-10 flex h-9 items-center gap-2 border-y border-hair bg-page px-1">
         {!deleted || f.patch ? (
           <FileCollapseToggle
             open={open}
