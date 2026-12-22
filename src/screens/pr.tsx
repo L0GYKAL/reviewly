@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Columns2,
   ExternalLink,
+  FlaskConical,
   GitCompareArrows,
   Link2,
   Moon,
@@ -49,7 +50,7 @@ import { useLocalCloneLookup } from "@/features/pr/clone";
 import { SubmitDialog, SubmitReviewButton } from "@/features/pr/decide";
 import { lineId } from "@/features/pr/diff";
 import { EditableTitle } from "@/features/pr/editable";
-import { orderByPath } from "@/features/pr/file-order";
+import { groupTestFiles, orderByPath } from "@/features/pr/file-order";
 import { FilesColumn, type FilesOrder } from "@/features/pr/files-column";
 import { liftOf, type StepActions, useGuided } from "@/features/pr/guided";
 import { LayerHeading, orderByLayers, useLayers } from "@/features/pr/layers";
@@ -395,11 +396,24 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
     ...promptOpts,
   });
   // In layer order the read and j/k follow the plan; the column shows the slices.
-  const shownFiles = useMemo(() => {
+  const orderedFiles = useMemo(() => {
     const updatedFiles = onlyChanged ? sinceReview?.files : null;
     if (order === "layer" && layers.plan) return updatedFiles ?? orderByLayers(layers.plan, files);
     return orderByPath(updatedFiles ?? files);
   }, [order, layers.plan, files, onlyChanged, sinceReview?.files]);
+  const groupMode = view === "files" && order === "path" ? review.testGroup : undefined;
+  const { tests, source, visible: shownFiles, all: searchableFiles } = useMemo(
+    () => groupTestFiles(orderedFiles, groupMode), [orderedFiles, groupMode],
+  );
+  const editingTest = !!composing && tests.some((file) => file.filename === composing.path);
+  const testGroup = useMemo(() => groupMode && tests.length ? {
+    tests,
+    expanded: groupMode === "expanded",
+    editing: editingTest,
+    toggle: () => updateReview(prKey, (r) => ({
+      ...r, testGroup: groupMode === "expanded" ? "collapsed" : "expanded",
+    })),
+  } : undefined, [groupMode, tests, editingTest, prKey]);
   const headingFor = useCallback(
     (path: string) => {
       const plan = order === "layer" ? layers.plan : null;
@@ -1396,6 +1410,25 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       </IconButton>
       {view === "files" || view === "guided" ? (
         <>
+          {view === "files" && tests.length > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-pressed={!!groupMode}
+              disabled={editingTest && !groupMode}
+              title={editingTest && !groupMode ? "Finish editing the test comment first" :
+                groupMode ? "Return tests to their original folders" : "Group test files at the end in path order"}
+              className="h-7 gap-1 px-2 text-xs aria-pressed:bg-raise aria-pressed:text-ink"
+              onClick={() => {
+                setOrder("path");
+                updateReview(prKey, (r) => ({ ...r, testGroup: groupMode ? undefined : "collapsed" }));
+              }}
+            >
+              <FlaskConical className="size-4" />
+              Group tests
+            </Button>
+          ) : null}
           <IconButton
             label={split ? "Unified diff (⌘B)" : "Split diff (⌘B)"}
             onClick={() => setSplit((s) => !s)}
@@ -1442,6 +1475,9 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       myReview?.state,
       reviewedFiles,
       files.length,
+      groupMode,
+      tests.length,
+      editingTest,
       view,
       refreshReview,
       refreshingReview,
@@ -1970,7 +2006,9 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
         <div className="flex min-h-0 flex-1">
           {(view === "files" || view === "guided") && !filesHidden ? (
             <FilesColumn
-              files={shownFiles}
+              files={searchableFiles}
+              source={source}
+              testGroup={testGroup}
               threadsByPath={threadsByPath}
               draftsByPath={draftsByPath}
               viewed={viewed}
@@ -2005,6 +2043,8 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
             onShowFiles={() => setView("files")}
             pull={pull}
             files={shownFiles}
+            searchableFiles={searchableFiles}
+            testGroup={testGroup}
             sinceReview={
               sinceReview
                 ? {

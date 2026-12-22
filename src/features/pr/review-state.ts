@@ -53,6 +53,7 @@ const PrReview = Schema.Struct({
   viewed: Schema.Array(Schema.String),
   viewedFileVersions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   viewedBaseSha: Schema.optionalKey(Schema.String),
+  testGroup: Schema.optionalKey(Schema.Literals(["collapsed", "expanded"])),
   fileFolds: Schema.optionalKey(Schema.Record(Schema.String, FileFold)),
   drafts: Schema.Array(Draft),
   pendingDraftPublication: Schema.optionalKey(Schema.Struct({

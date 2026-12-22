@@ -61,6 +61,7 @@ import {
   lineFraction,
   shouldFoldLargeDiff,
 } from "./virtual-diff";
+import { TestGroupButton, type TestGroup } from "./test-group";
 import { paintFileHeaders } from "./file-headers";
 
 /** Where a comment is being written: one line, or a range ending at `line`. */
@@ -104,6 +105,8 @@ export function ReadPane({
   onShowFiles,
   pull,
   files,
+  searchableFiles,
+  testGroup,
   issueComments,
   reviews,
   commits,
@@ -171,6 +174,8 @@ export function ReadPane({
   onShowFiles: () => void;
   pull: S.PullDetail;
   files: ReadonlyArray<S.PullFile>;
+  searchableFiles: ReadonlyArray<S.PullFile>;
+  testGroup?: TestGroup;
   issueComments: ReadonlyArray<S.IssueComment>;
   /** The reviews sent so far: a decision, often with words. */
   reviews: ReadonlyArray<S.Review>;
@@ -305,7 +310,7 @@ export function ReadPane({
     const extra = Math.ceil(top - content.offsetTop);
     content.style.minHeight = extra > 0 ? `calc(100% + ${extra}px)` : "";
   }, []);
-  useLayoutEffect(() => reserveViewport(0), [reserveViewport, viewportKey]);
+  useLayoutEffect(() => reserveViewport(0), [reserveViewport, viewportKey, testGroup?.expanded]);
   const [listOffset, setListOffset] = useState(0);
   const [markdownPreviews, setMarkdownPreviews] = useState<ReadonlySet<string>>(() =>
     markdownPreviewsInSession.get(comparisonKey) ?? new Set(),
@@ -624,6 +629,14 @@ export function ReadPane({
       if (revealFrame.current != null) cancelAnimationFrame(revealFrame.current);
     };
   }, [scrollRef, virtualizer]);
+  // Explicit search and comment jumps can target a test absent from the virtual list.
+  const pendingTest = useRef<{
+    path: string;
+    side?: "L" | "R";
+    line?: number;
+    align: "start" | "center";
+    onReveal?: () => void;
+  }>();
   const reveal = useCallback(
     (
       path: string,
@@ -633,7 +646,13 @@ export function ReadPane({
       onReveal?: () => void,
     ) => {
       const index = fileIndex.get(path);
-      if (index == null) return;
+      if (index == null) {
+        if (testGroup && !testGroup.expanded && testGroup.tests.some((file) => file.filename === path)) {
+          pendingTest.current = { path, side, line, align, onReveal };
+          testGroup.toggle();
+        }
+        return;
+      }
       const request = { path, line: side != null && line != null ? { side, line } : null };
       if (revealFrame.current != null) cancelAnimationFrame(revealFrame.current);
       setTarget(request);
@@ -660,8 +679,14 @@ export function ReadPane({
       };
       revealFrame.current = requestAnimationFrame(finish);
     },
-    [fileIndex, isFileOpen, setFileOpen, setMarkdownPreview, virtualizer],
+    [fileIndex, isFileOpen, setFileOpen, setMarkdownPreview, virtualizer, testGroup],
   );
+  useLayoutEffect(() => {
+    const pending = pendingTest.current;
+    if (!pending || (testGroup && !testGroup.expanded)) return;
+    pendingTest.current = undefined;
+    reveal(pending.path, pending.side, pending.line, pending.align, pending.onReveal);
+  }, [reveal, testGroup]);
   const toggleViewed = useCallback((path: string) => {
     const index = fileIndex.get(path);
     if (index == null) return;
@@ -753,7 +778,7 @@ export function ReadPane({
   return (
     <TabsPanel value={view} keepMounted className="relative flex h-full min-w-0 flex-1 flex-col">
       {(view === "files" || view === "guided") && findOpen ? (
-        <FindBar scrollRef={scrollRef} files={files} onJump={jumpToHit} onClose={onFindClose} />
+        <FindBar scrollRef={scrollRef} files={searchableFiles} onJump={jumpToHit} onClose={onFindClose} />
       ) : null}
       <Definitions clone={clone} root={scrollRef} onOpenFile={onOpenFile} />
       {view === "guided" && tourOn ? (
@@ -924,7 +949,7 @@ export function ReadPane({
           <div hidden={view !== "overview"}>
             <ReviewBriefing
               pull={pull}
-              files={files}
+              files={searchableFiles}
               plan={guided.plan}
               planRunning={guided.running}
               reach={briefingReach}
@@ -1009,6 +1034,9 @@ export function ReadPane({
                     className="absolute left-0 w-full"
                     style={{ top: item.start - listOffset }}
                   >
+                    {testGroup?.expanded && f === testGroup.tests[0] ? (
+                      <TestGroupButton group={testGroup} viewed={viewed} />
+                    ) : null}
                     {headingFor?.(f.filename)}
                     <FileSection
                       f={f}
@@ -1028,6 +1056,7 @@ export function ReadPane({
                 );
               })}
             </div>
+            {testGroup && !testGroup.expanded ? <TestGroupButton group={testGroup} viewed={viewed} /> : null}
           </div>
         </div>
       </div>

@@ -45,10 +45,13 @@ const GENERATED_FILE_PATTERNS = [
 const SNAPSHOT_PATTERNS = [/__snapshots__\//, /\.snap$/];
 
 const TEST_PATTERNS = [
-  /(^|\/)(tests?|__tests__|spec|e2e|cypress|fixtures?)\//,
+  /(^|\/)(tests?|__tests__|specs?|e2e|cypress|fixtures?)\//i,
   /\.(test|spec)\.[a-z]+$/,
   /_test\.(go|py|rb|rs)$/,
   /_spec\.rb$/,
+  /\.t\.sol$/,
+  /(^|\/)test_[^/]+\.py$/,
+  /(?:Test|Tests|Spec)\.(?:java|kt|cs|swift)$/,
 ];
 
 /** True when the path is a test file or lives under a test directory. */

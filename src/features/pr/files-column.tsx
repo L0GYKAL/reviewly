@@ -10,6 +10,7 @@ import { classify, type HideReason } from "@/lib/focus";
 import type { PullFile } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
+import { TestGroupButton, type TestGroup } from "./test-group";
 import { FileRow } from "./file-row";
 import { type Guided, StepsList } from "./guided";
 import { type Layers, LayersColumn } from "./layers";
@@ -17,6 +18,7 @@ import { type Layers, LayersColumn } from "./layers";
 export type FilesOrder = "path" | "layer" | "guided";
 
 interface Group {
+  testFolder: boolean;
   folder: string;
   files: S.PullFile[];
 }
@@ -32,6 +34,8 @@ const closedFolders = new Map<string, Set<string>>();
  */
 export function FilesColumn({
   files,
+  source,
+  testGroup,
   threadsByPath,
   draftsByPath,
   viewed,
@@ -51,6 +55,8 @@ export function FilesColumn({
   onWidth,
 }: {
   files: ReadonlyArray<S.PullFile>;
+  source: ReadonlyArray<S.PullFile>;
+  testGroup?: TestGroup;
   threadsByPath: ReadonlyMap<string, number>;
   draftsByPath: ReadonlyMap<string, number>;
   viewed: ReadonlySet<string>;
@@ -96,7 +102,13 @@ export function FilesColumn({
     const q = filter.trim().toLowerCase();
     return q ? files.filter((f) => f.filename.toLowerCase().includes(q)) : files;
   }, [files, filter]);
-  const groups = useMemo(() => groupByFolder(shown), [shown]);
+  const grouping = filter.trim() ? undefined : testGroup;
+  const groups = useMemo(() => {
+    if (!grouping) return groupByFolder(shown);
+    const folders = groupByFolder(source);
+    if (grouping.expanded) folders.push(...groupByFolder(grouping.tests, true));
+    return folders;
+  }, [grouping, shown, source]);
   const [, bump] = useState(0);
   const closed = closedFolders.get(files.map((f) => f.filename).join("|")) ?? new Set<string>();
   const toggleFolder = (folder: string) => {
@@ -243,16 +255,19 @@ export function FilesColumn({
           />
         ) : (
           groups.map((g) => {
-            const isClosed = closed.has(g.folder);
+            const firstTest = grouping?.tests[0] === g.files[0];
+            const folderKey = JSON.stringify([g.testFolder, g.folder]);
+            const isClosed = closed.has(folderKey);
             const unread = g.files.filter((f) => !viewed.has(f.filename)).length;
             return (
-              <div key={g.folder} className="mt-1 first:mt-0">
+              <div key={folderKey} className="mt-1 first:mt-0">
+                {firstTest && grouping ? <TestGroupButton group={grouping} viewed={viewed} /> : null}
                 <Button
                   variant="ghost"
                   size="sm"
                   type="button"
                   aria-expanded={!isClosed}
-                  onClick={() => toggleFolder(g.folder)}
+                  onClick={() => toggleFolder(folderKey)}
                   className="flex h-7 w-full items-center justify-start gap-1.5 rounded-none px-3 text-left text-[11px] font-normal text-ink-3 hover:bg-transparent hover:text-ink-2"
                 >
                   <ChevronRight
@@ -286,6 +301,7 @@ export function FilesColumn({
             );
           })
         )}
+        {grouping && !grouping.expanded ? <TestGroupButton group={grouping} viewed={viewed} /> : null}
         {order === "path" && filter && shown.length === 0 ? (
           <p className="px-4 pt-3 text-[12px] text-ink-3">No file matches.</p>
         ) : null}
@@ -294,7 +310,7 @@ export function FilesColumn({
   );
 }
 
-function groupByFolder(files: ReadonlyArray<S.PullFile>): Group[] {
+function groupByFolder(files: ReadonlyArray<S.PullFile>, testFolder = false): Group[] {
   const m = new Map<string, S.PullFile[]>();
   for (const f of files) {
     const parts = f.filename.split("/");
@@ -303,5 +319,5 @@ function groupByFolder(files: ReadonlyArray<S.PullFile>): Group[] {
     g.push(f);
     m.set(folder, g);
   }
-  return [...m].map(([folder, files]) => ({ folder, files }));
+  return [...m].map(([folder, files]) => ({ folder, files, testFolder }));
 }
