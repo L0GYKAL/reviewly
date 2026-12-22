@@ -10,7 +10,8 @@ import { classify, type HideReason } from "@/lib/focus";
 import type { PullFile } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
-import { TestGroupButton, type TestGroup } from "./test-group";
+import type { FolderGroups } from "./folder-groups";
+import { GroupHeaders } from "./group-headers";
 import { FileRow } from "./file-row";
 import { type Guided, StepsList } from "./guided";
 import { type Layers, LayersColumn } from "./layers";
@@ -34,8 +35,7 @@ const closedFolders = new Map<string, Set<string>>();
  */
 export function FilesColumn({
   files,
-  source,
-  testGroup,
+  groups: folderGroups,
   threadsByPath,
   draftsByPath,
   viewed,
@@ -55,8 +55,7 @@ export function FilesColumn({
   onWidth,
 }: {
   files: ReadonlyArray<S.PullFile>;
-  source: ReadonlyArray<S.PullFile>;
-  testGroup?: TestGroup;
+  groups?: FolderGroups;
   threadsByPath: ReadonlyMap<string, number>;
   draftsByPath: ReadonlyMap<string, number>;
   viewed: ReadonlySet<string>;
@@ -102,13 +101,8 @@ export function FilesColumn({
     const q = filter.trim().toLowerCase();
     return q ? files.filter((f) => f.filename.toLowerCase().includes(q)) : files;
   }, [files, filter]);
-  const grouping = filter.trim() ? undefined : testGroup;
-  const groups = useMemo(() => {
-    if (!grouping) return groupByFolder(shown);
-    const folders = groupByFolder(source);
-    if (grouping.expanded) folders.push(...groupByFolder(grouping.tests, true));
-    return folders;
-  }, [grouping, shown, source]);
+  const grouping = filter.trim() ? undefined : folderGroups;
+  const groups = useMemo(() => groupByFolder(grouping?.visible ?? shown, grouping?.testsOnly ? grouping.tests : undefined), [grouping, shown]);
   const [, bump] = useState(0);
   const closed = closedFolders.get(files.map((f) => f.filename).join("|")) ?? new Set<string>();
   const toggleFolder = (folder: string) => {
@@ -255,14 +249,14 @@ export function FilesColumn({
           />
         ) : (
           groups.map((g) => {
-            const firstTest = grouping?.tests[0] === g.files[0];
             const folderKey = JSON.stringify([g.testFolder, g.folder]);
-            const isClosed = closed.has(folderKey);
+            const groupedFolder = grouping && !grouping.testsOnly && grouping.members.has(g.folder);
+            const isClosed = !groupedFolder && closed.has(folderKey);
             const unread = g.files.filter((f) => !viewed.has(f.filename)).length;
             return (
               <div key={folderKey} className="mt-1 first:mt-0">
-                {firstTest && grouping ? <TestGroupButton group={grouping} viewed={viewed} /> : null}
-                <Button
+                <GroupHeaders groups={grouping} before={g.files[0].filename} viewed={viewed} />
+                {!groupedFolder ? <Button
                   variant="ghost"
                   size="sm"
                   type="button"
@@ -281,7 +275,7 @@ export function FilesColumn({
                       {unread ? ` · ${unread} unread` : ""}
                     </span>
                   ) : null}
-                </Button>
+                </Button> : null}
                 {isClosed
                   ? null
                   : g.files.map((f) => (
@@ -301,7 +295,7 @@ export function FilesColumn({
             );
           })
         )}
-        {grouping && !grouping.expanded ? <TestGroupButton group={grouping} viewed={viewed} /> : null}
+        <GroupHeaders groups={grouping} viewed={viewed} />
         {order === "path" && filter && shown.length === 0 ? (
           <p className="px-4 pt-3 text-[12px] text-ink-3">No file matches.</p>
         ) : null}
@@ -310,14 +304,15 @@ export function FilesColumn({
   );
 }
 
-function groupByFolder(files: ReadonlyArray<S.PullFile>, testFolder = false): Group[] {
-  const m = new Map<string, S.PullFile[]>();
+function groupByFolder(files: ReadonlyArray<S.PullFile>, tests?: readonly S.PullFile[]): Group[] {
+  const groups: Group[] = [];
+  const testFiles = new Set(tests);
   for (const f of files) {
-    const parts = f.filename.split("/");
-    const folder = parts.length > 1 ? parts.slice(0, -1).join("/") : "";
-    const g = m.get(folder) ?? [];
-    g.push(f);
-    m.set(folder, g);
+    const folder = f.filename.slice(0, Math.max(0, f.filename.lastIndexOf("/")));
+    const testFolder = testFiles.has(f);
+    const last = groups.at(-1);
+    if (last && last.folder === folder && last.testFolder === testFolder) last.files.push(f);
+    else groups.push({ folder, files: [f], testFolder });
   }
-  return [...m].map(([folder, files]) => ({ folder, files, testFolder }));
+  return groups;
 }

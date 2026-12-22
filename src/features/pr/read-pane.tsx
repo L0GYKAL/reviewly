@@ -61,7 +61,8 @@ import {
   lineFraction,
   shouldFoldLargeDiff,
 } from "./virtual-diff";
-import { TestGroupButton, type TestGroup } from "./test-group";
+import type { FolderGroups } from "./folder-groups";
+import { GroupHeaders } from "./group-headers";
 import { paintFileHeaders, syncFileHeights } from "./file-headers";
 
 /** Where a comment is being written: one line, or a range ending at `line`. */
@@ -106,7 +107,7 @@ export function ReadPane({
   pull,
   files,
   searchableFiles,
-  testGroup,
+  groups,
   issueComments,
   reviews,
   commits,
@@ -175,7 +176,7 @@ export function ReadPane({
   pull: S.PullDetail;
   files: ReadonlyArray<S.PullFile>;
   searchableFiles: ReadonlyArray<S.PullFile>;
-  testGroup?: TestGroup;
+  groups?: FolderGroups;
   issueComments: ReadonlyArray<S.IssueComment>;
   /** The reviews sent so far: a decision, often with words. */
   reviews: ReadonlyArray<S.Review>;
@@ -310,7 +311,7 @@ export function ReadPane({
     const extra = Math.ceil(top - content.offsetTop);
     content.style.minHeight = extra > 0 ? `calc(100% + ${extra}px)` : "";
   }, []);
-  useLayoutEffect(() => reserveViewport(0), [reserveViewport, viewportKey, testGroup?.expanded]);
+  useLayoutEffect(() => reserveViewport(0), [reserveViewport, viewportKey, groups?.visible]);
   const [listOffset, setListOffset] = useState(0);
   const [markdownPreviews, setMarkdownPreviews] = useState<ReadonlySet<string>>(() =>
     markdownPreviewsInSession.get(comparisonKey) ?? new Set(),
@@ -368,7 +369,8 @@ export function ReadPane({
     count: files.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => {
-      return estimateFileHeight(files[index], !isFileOpen(index), columns, lineHeight) + 32;
+      return estimateFileHeight(files[index], !isFileOpen(index), columns, lineHeight) + 32 +
+        (groups?.before.get(files[index].filename)?.length ?? 0) * 36;
     },
     getItemKey: getFileKey,
     // Use the live layout height even if a queued observer entry predates a click.
@@ -443,7 +445,8 @@ export function ReadPane({
   }
   let geometryStart = listOffset;
   const fileGeometry = files.map((file, index) => {
-    const size = measuredSizes.current.get(file.filename) ?? estimateFileHeight(file, !isFileOpen(index), columns, lineHeight) + 32;
+    const size = measuredSizes.current.get(file.filename) ?? estimateFileHeight(file, !isFileOpen(index), columns, lineHeight) + 32 +
+        (groups?.before.get(files[index].filename)?.length ?? 0) * 36;
     const geometry = { start: geometryStart, size, end: geometryStart + size };
     geometryStart += size;
     return geometry;
@@ -636,8 +639,8 @@ export function ReadPane({
       if (revealFrame.current != null) cancelAnimationFrame(revealFrame.current);
     };
   }, [scrollRef, virtualizer]);
-  // Explicit search and comment jumps can target a test absent from the virtual list.
-  const pendingTest = useRef<{
+  // Explicit search and comment jumps can target a file absent from the virtual list.
+  const pendingGroup = useRef<{
     path: string;
     side?: "L" | "R";
     line?: number;
@@ -654,9 +657,9 @@ export function ReadPane({
     ) => {
       const index = fileIndex.get(path);
       if (index == null) {
-        if (testGroup && !testGroup.expanded && testGroup.tests.some((file) => file.filename === path)) {
-          pendingTest.current = { path, side, line, align, onReveal };
-          testGroup.toggle();
+        if (groups && groups.all.some((file) => file.filename === path)) {
+          pendingGroup.current = { path, side, line, align, onReveal };
+          groups.reveal(path);
         }
         return;
       }
@@ -686,14 +689,14 @@ export function ReadPane({
       };
       revealFrame.current = requestAnimationFrame(finish);
     },
-    [fileIndex, isFileOpen, setFileOpen, setMarkdownPreview, virtualizer, testGroup],
+    [fileIndex, isFileOpen, setFileOpen, setMarkdownPreview, virtualizer, groups],
   );
   useLayoutEffect(() => {
-    const pending = pendingTest.current;
-    if (!pending || (testGroup && !testGroup.expanded)) return;
-    pendingTest.current = undefined;
+    const pending = pendingGroup.current;
+    if (!pending || !fileIndex.has(pending.path)) return;
+    pendingGroup.current = undefined;
     reveal(pending.path, pending.side, pending.line, pending.align, pending.onReveal);
-  }, [reveal, testGroup]);
+  }, [reveal, fileIndex]);
   const toggleViewed = useCallback((path: string) => {
     const index = fileIndex.get(path);
     if (index == null) return;
@@ -1041,9 +1044,7 @@ export function ReadPane({
                     className="absolute left-0 w-full"
                     style={{ top: item.start - listOffset }}
                   >
-                    {testGroup?.expanded && f === testGroup.tests[0] ? (
-                      <TestGroupButton group={testGroup} viewed={viewed} />
-                    ) : null}
+                    <GroupHeaders groups={groups} before={f.filename} viewed={viewed} />
                     {headingFor?.(f.filename)}
                     <FileSection
                       f={f}
@@ -1063,7 +1064,7 @@ export function ReadPane({
                 );
               })}
             </div>
-            {testGroup && !testGroup.expanded ? <TestGroupButton group={testGroup} viewed={viewed} /> : null}
+            <GroupHeaders groups={groups} viewed={viewed} />
           </div>
         </div>
       </div>

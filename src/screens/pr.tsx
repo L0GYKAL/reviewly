@@ -9,7 +9,7 @@ import {
   ChevronUp,
   Columns2,
   ExternalLink,
-  FlaskConical,
+  Folders,
   GitCompareArrows,
   Link2,
   Moon,
@@ -50,7 +50,8 @@ import { useLocalCloneLookup } from "@/features/pr/clone";
 import { SubmitDialog, SubmitReviewButton } from "@/features/pr/decide";
 import { lineId } from "@/features/pr/diff";
 import { EditableTitle } from "@/features/pr/editable";
-import { groupTestFiles, orderByPath } from "@/features/pr/file-order";
+import { closeFinishedFolders, groupFolders, initialFolders, parents } from "@/features/pr/folder-groups";
+import { orderByPath } from "@/features/pr/file-order";
 import { FilesColumn, type FilesOrder } from "@/features/pr/files-column";
 import { liftOf, type StepActions, useGuided } from "@/features/pr/guided";
 import { LayerHeading, orderByLayers, useLayers } from "@/features/pr/layers";
@@ -401,19 +402,28 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
     if (order === "layer" && layers.plan) return updatedFiles ?? orderByLayers(layers.plan, files);
     return orderByPath(updatedFiles ?? files);
   }, [order, layers.plan, files, onlyChanged, sinceReview?.files]);
-  const groupMode = view === "files" && order === "path" ? review.testGroup : undefined;
-  const { tests, source, visible: shownFiles, all: searchableFiles } = useMemo(
-    () => groupTestFiles(orderedFiles, groupMode), [orderedFiles, groupMode],
-  );
-  const editingTest = !!composing && tests.some((file) => file.filename === composing.path);
-  const testGroup = useMemo(() => groupMode && tests.length ? {
-    tests,
-    expanded: groupMode === "expanded",
-    editing: editingTest,
-    toggle: () => updateReview(prKey, (r) => ({
-      ...r, testGroup: groupMode === "expanded" ? "collapsed" : "expanded",
-    })),
-  } : undefined, [groupMode, tests, editingTest, prKey]);
+  const byPath = view === "files" && order === "path";
+  const groupMode = byPath ? review.testGroup : undefined;
+  const maxDepth = useMemo(() => orderedFiles.reduce((max, file) =>
+    Math.max(max, file.filename.split("/").length - 1), 0), [orderedFiles]);
+  const depth = byPath && !groupMode ? Math.min(maxDepth, review.folderDepth ?? 0) : 0;
+  const layout = useMemo(() => groupFolders(orderedFiles, depth, review.expandedFolders ?? [], groupMode),
+    [orderedFiles, depth, review.expandedFolders, groupMode]);
+  const { tests, visible: shownFiles, all: searchableFiles } = layout;
+  const groups = useMemo(() => depth || groupMode ? {
+    ...layout,
+    editing: composing?.path,
+    toggle: (path: string) => updateReview(prKey, (r) => {
+      if (groupMode) return { ...r, testGroup: r.testGroup === "expanded" ? "collapsed" : "expanded" };
+      const expanded = new Set(r.expandedFolders);
+      if (expanded.has(path)) expanded.delete(path);
+      else expanded.add(path);
+      return { ...r, expandedFolders: [...expanded] };
+    }),
+    reveal: (path: string) => updateReview(prKey, (r) => groupMode ? { ...r, testGroup: "expanded" } : {
+      ...r, expandedFolders: [...new Set([...(r.expandedFolders ?? []), ...parents(path, depth)])],
+    }),
+  } : undefined, [layout, depth, groupMode, composing?.path, prKey]);
   const headingFor = useCallback(
     (path: string) => {
       const plan = order === "layer" ? layers.plan : null;
@@ -714,13 +724,13 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
         const viewed = wasViewed === isViewed
           ? review.viewed
           : isViewed ? [...review.viewed, path] : review.viewed.filter((file) => file !== path);
-        return {
-          ...review,
-          viewed,
-          fileFolds: { ...review.fileFolds, [path]: { open, viewed: isViewed } },
-        };
+        const fileFolds = { ...review.fileFolds, [path]: { open, viewed: isViewed } };
+        const expandedFolders = depth && !open
+          ? closeFinishedFolders(layout, review.expandedFolders, path, depth, new Set(viewed), fileFolds, composing?.path)
+          : review.expandedFolders;
+        return { ...review, viewed, fileFolds, expandedFolders };
       }),
-    [prKey],
+    [prKey, depth, layout, composing?.path],
   );
   const toggleCurrentViewed = useCallback(() => {
     if (current) readNavigation.current?.toggleViewed(current);
@@ -1410,24 +1420,29 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       </IconButton>
       {view === "files" || view === "guided" ? (
         <>
-          {view === "files" && tests.length > 0 ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-pressed={!!groupMode}
-              disabled={editingTest && !groupMode}
-              title={editingTest && !groupMode ? "Finish editing the test comment first" :
-                groupMode ? "Return tests to their original folders" : "Group test files at the end in path order"}
-              className="h-7 gap-1 px-2 text-xs aria-pressed:bg-raise aria-pressed:text-ink"
-              onClick={() => {
-                setOrder("path");
-                updateReview(prKey, (r) => ({ ...r, testGroup: groupMode ? undefined : "collapsed" }));
-              }}
-            >
-              <FlaskConical className="size-4" />
-              Group tests
-            </Button>
+          {view === "files" && (maxDepth > 0 || tests.length > 0) ? (
+            <label className="relative flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-raise focus-within:ring-1"
+              title={composing ? "Finish editing the comment first" : "Group files by folder depth"}>
+              <Folders className="size-4" strokeWidth={1.75} />
+              {depth || groupMode ? <span className="absolute -bottom-0.5 -right-0.5 rounded bg-ink px-1 text-[10px] leading-3 text-desk">{groupMode ? "T" : depth}</span> : null}
+              <select aria-label="Group files" disabled={!!composing}
+                className="absolute inset-0 size-full cursor-pointer opacity-0"
+                value={groupMode ? "tests" : depth}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  const level = value === "tests" ? 0 : Number(value);
+                  setOrder("path");
+                  updateReview(prKey, (r) => ({
+                    ...r, testGroup: value === "tests" ? "collapsed" : undefined,
+                    folderDepth: level, expandedFolders: initialFolders(orderedFiles, level),
+                  }));
+                }}>
+                <option value="0">Level 0 · No grouping</option>
+                {Array.from({ length: maxDepth }, (_, index) =>
+                  <option key={index} value={index + 1}>Level {index + 1} · {index ? "Nested folders" : "Top-level folders"}</option>)}
+                {tests.length ? <option value="tests">Tests only</option> : null}
+              </select>
+            </label>
           ) : null}
           <IconButton
             label={split ? "Unified diff (⌘B)" : "Split diff (⌘B)"}
@@ -1477,7 +1492,10 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       files.length,
       groupMode,
       tests.length,
-      editingTest,
+      depth,
+      maxDepth,
+      orderedFiles,
+      composing,
       view,
       refreshReview,
       refreshingReview,
@@ -2007,8 +2025,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
           {(view === "files" || view === "guided") && !filesHidden ? (
             <FilesColumn
               files={searchableFiles}
-              source={source}
-              testGroup={testGroup}
+              groups={groups}
               threadsByPath={threadsByPath}
               draftsByPath={draftsByPath}
               viewed={viewed}
@@ -2044,7 +2061,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
             pull={pull}
             files={shownFiles}
             searchableFiles={searchableFiles}
-            testGroup={testGroup}
+            groups={groups}
             sinceReview={
               sinceReview
                 ? {

@@ -53,6 +53,8 @@ const PrReview = Schema.Struct({
   viewed: Schema.Array(Schema.String),
   viewedFileVersions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   viewedBaseSha: Schema.optionalKey(Schema.String),
+  folderDepth: Schema.optionalKey(Schema.Number),
+  expandedFolders: Schema.optionalKey(Schema.Array(Schema.String)),
   testGroup: Schema.optionalKey(Schema.Literals(["collapsed", "expanded"])),
   fileFolds: Schema.optionalKey(Schema.Record(Schema.String, FileFold)),
   drafts: Schema.Array(Draft),
