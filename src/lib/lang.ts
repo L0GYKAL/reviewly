@@ -61,6 +61,10 @@ const FILENAME_TO_LANG: Record<string, string> = {
 };
 
 const HIGHLIGHT_CACHE_LIMIT = 5_000;
+// Limit retained source + Prism markup as well as entry count. JS string
+// lengths are UTF-16 code units, independent of the engine's representation.
+const HIGHLIGHT_CACHE_UNITS = 2 * 1024 * 1024;
+let cachedUnits = 0;
 const highlightCache = new Map<string, string>();
 
 export function detectLanguage(filename: string): string {
@@ -91,11 +95,16 @@ export function highlightLine(code: string, lang: string): string {
       highlighted = escapeHtml(code);
     }
   }
-  highlightCache.set(key, highlighted);
-  if (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
-    const oldest = highlightCache.keys().next().value;
-    if (oldest != null) highlightCache.delete(oldest);
+  const units = key.length + highlighted.length;
+  if (units > HIGHLIGHT_CACHE_UNITS) return highlighted;
+  while (highlightCache.size >= HIGHLIGHT_CACHE_LIMIT || cachedUnits + units > HIGHLIGHT_CACHE_UNITS) {
+    const oldest = highlightCache.entries().next().value;
+    if (!oldest) break;
+    cachedUnits -= oldest[0].length + oldest[1].length;
+    highlightCache.delete(oldest[0]);
   }
+  highlightCache.set(key, highlighted);
+  cachedUnits += units;
   return highlighted;
 }
 
