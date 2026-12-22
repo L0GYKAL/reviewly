@@ -83,3 +83,37 @@ export function reopenReview(tabs: readonly ReviewTab[], closed: readonly Closed
   }
   return null;
 }
+
+export interface ReviewSession {
+  readonly account: string;
+  readonly closed: readonly ClosedReview[];
+  readonly tabs: readonly ReviewTab[];
+}
+
+// An offline launch can have credentials but no verified login yet. Keep that
+// window's tabs in memory until GitHub confirms which saved session to use.
+export function reviewAccount(host: string, login?: string) {
+  return JSON.stringify([host.toLowerCase(), login?.toLowerCase() || null]);
+}
+
+export function resumeReviewSession(
+  account: string,
+  pendingAccount: string,
+  current: ReviewSession | null,
+  saved: ReviewSession | null,
+  active: ReviewTab | null,
+): ReviewSession {
+  const same = current?.account === account;
+  let tabs = same ? current.tabs : saved?.account === account ? saved.tabs : [];
+  const reconnect = !same && current?.account === pendingAccount;
+  const closed = same || reconnect ? current.closed : [];
+  if (reconnect) {
+    // Preserve tabs opened during the outage and respect deliberate closes.
+    const removed = new Set(closed.map(({ tab }) => tab.key));
+    tabs = tabs.filter((tab) => !removed.has(tab.key));
+    for (const tab of current.tabs) tabs = rememberReviewTab(tabs, tab);
+  }
+  if (active) tabs = rememberReviewTab(tabs, active);
+  if (same && tabs === current.tabs) return current;
+  return { account, tabs, closed: closed.filter(({ tab }) => tab.key !== active?.key) };
+}

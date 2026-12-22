@@ -8,16 +8,13 @@ import { useAuth } from "@/effect/services/Auth";
 import { usePrefs } from "@/effect/services/Prefs";
 import { persistedStore } from "@/effect/store";
 import { APP_STORE } from "@/lib/edition";
-import { type ClosedReview, reopenReview, rememberReviewTab, type ReviewTab, reviewTabFromHref } from "@/lib/review-tabs";
+import {
+  rememberReviewTab, reopenReview, resumeReviewSession, reviewAccount,
+  type ReviewSession, type ReviewTab, reviewTabFromHref,
+} from "@/lib/review-tabs";
 import { cn } from "@/lib/utils";
 
-interface Session {
-  readonly account: string;
-  readonly closed: readonly ClosedReview[];
-  readonly tabs: ReadonlyArray<ReviewTab>;
-}
-
-const savedTabs = persistedStore<Session | null>("reviewly.open-reviews", null, (raw) => {
+const savedTabs = persistedStore<ReviewSession | null>("reviewly.open-reviews", null, (raw) => {
   if (typeof raw !== "object" || raw === null || !("account" in raw) ||
       typeof raw.account !== "string" || !("hrefs" in raw) || !Array.isArray(raw.hrefs)) return null;
   const tabs = raw.hrefs.reduce<ReadonlyArray<ReviewTab>>((previous, href) => {
@@ -35,11 +32,12 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
   const auth = useAuth();
   const shortcut = usePrefs((prefs) => prefs.reopenTabShortcut);
   const restore = usePrefs((prefs) => prefs.restoreSession);
+  const pendingAccount = reviewAccount(auth.host);
   const account = auth.signedIn && !auth.loading
-    ? JSON.stringify([auth.host.toLowerCase(), auth.viewer?.login.toLowerCase()])
+    ? reviewAccount(auth.host, auth.viewer?.login)
     : null;
   const active = useMemo(() => reviewTabFromHref(href), [href]);
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<ReviewSession | null>(null);
   const [newReviewOpen, setNewReviewOpen] = useState(false);
 
   useEffect(() => {
@@ -47,23 +45,19 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
       setSession(null);
       return;
     }
-    setSession((current) => {
-      const saved = restore ? savedTabs.get() : null;
-      const tabs = current?.account === account ? current.tabs : saved?.account === account ? saved.tabs : [];
-      const next = active && !(APP_STORE && active.localId) ? rememberReviewTab(tabs, active) : tabs;
-      if (current?.account === account && current.tabs === next) return current;
-      const closed = current?.account === account ? current.closed : [];
-      return { account, tabs: next, closed: closed.filter(({ tab }) => tab.key !== active?.key) };
-    });
-  }, [account, active, restore]);
+    setSession((current) => resumeReviewSession(
+      account, pendingAccount, current, restore ? savedTabs.get() : null,
+      APP_STORE && active?.localId ? null : active,
+    ));
+  }, [account, pendingAccount, active, restore]);
 
   useEffect(() => {
     if (!restore) {
       savedTabs.set(null);
-    } else if (session?.account === account) {
+    } else if (account !== pendingAccount && session?.account === account) {
       savedTabs.set(session);
     }
-  }, [account, restore, session]);
+  }, [account, pendingAccount, restore, session]);
 
   const tabs = session?.account === account ? session?.tabs ?? [] : [];
   const select = (tab: ReviewTab, replace = false) => {
