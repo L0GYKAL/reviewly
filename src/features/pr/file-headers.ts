@@ -39,3 +39,22 @@ export function paintFileHeaders(root: HTMLElement, list: HTMLElement) {
     meter.firstElementChild!.textContent = `${percent}%`;
   }
 }
+
+/** After a fold, update the mounted rows before paint. WebKit's resize events
+ * can arrive several frames late or describe an earlier open/closed state. */
+export function syncFileHeights(
+  list: HTMLElement,
+  items: readonly { index: number; size: number }[],
+  resize: (index: number, height: number) => void,
+) {
+  const changes: Array<[number, number]> = [];
+  // Only inspect direct children, never scan through the code rows.
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const row = list.children[i] as HTMLElement | undefined;
+    if (!row || Number(row.dataset.index) !== item.index) continue;
+    const height = row.offsetHeight;
+    if (height && height !== item.size) changes.push([item.index, height]);
+  }
+  for (const [index, height] of changes) resize(index, height);
+}

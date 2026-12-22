@@ -62,7 +62,7 @@ import {
   shouldFoldLargeDiff,
 } from "./virtual-diff";
 import { TestGroupButton, type TestGroup } from "./test-group";
-import { paintFileHeaders } from "./file-headers";
+import { paintFileHeaders, syncFileHeights } from "./file-headers";
 
 /** Where a comment is being written: one line, or a range ending at `line`. */
 export interface Composing {
@@ -363,13 +363,16 @@ export function ReadPane({
     }
     return indices;
   }, [composing, fileIndex, guided.plan, guided.step, target, view]);
-  const virtualizer = useVirtualizer({
+  const getFileKey = useCallback((index: number) => files[index]?.filename ?? index, [files]);
+  const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: files.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => {
       return estimateFileHeight(files[index], !isFileOpen(index), columns, lineHeight) + 32;
     },
-    getItemKey: (index) => files[index]?.filename ?? index,
+    getItemKey: getFileKey,
+    // Use the live layout height even if a queued observer entry predates a click.
+    measureElement: (row) => row.offsetHeight,
     overscan: 2,
     scrollMargin: listOffset,
     rangeExtractor: (range) =>
@@ -383,10 +386,15 @@ export function ReadPane({
   // Never pull a moving viewport back to compensate for an estimated file height.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, list) =>
     !list.isScrolling && item.end <= (list.scrollOffset ?? 0);
+  const fileView = view === "files" || view === "guided";
   const latestFileOpen = useRef(isFileOpen);
   useLayoutEffect(() => {
     latestFileOpen.current = isFileOpen;
-  }, [isFileOpen]);
+    const list = listRef.current;
+    if (fileView && list) {
+      syncFileHeights(list, virtualizer.getVirtualItems(), virtualizer.resizeItem);
+    }
+  }, [fileView, isFileOpen, markdownPreviews, virtualizer]);
   // Anchor only on an explicit file action. Async content and subsequent
   // scrolling must never pull the reader back to a previous position.
   const anchorFileHeader = useCallback((path: string) => {
@@ -425,7 +433,6 @@ export function ReadPane({
   }, [comparisonKey, fileIndex, markdownPreviews, setFileOpen]);
 
   const virtualItems = virtualizer.getVirtualItems();
-  const fileView = view === "files" || view === "guided";
   const top = virtualizer.scrollOffset ?? 0;
   const currentItem = virtualItems.find((item) => item.end > top);
   const currentIndex = currentItem?.index ?? (top <= listOffset ? 0 : files.length - 1);
