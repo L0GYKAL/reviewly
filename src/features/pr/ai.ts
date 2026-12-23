@@ -2,7 +2,7 @@ import { runtime } from "@/effect/runtime";
 import type * as S from "@/effect/schema";
 import { Ai, type AiError, type AiProgress } from "@/effect/services/Ai";
 import type { PrRef } from "@/effect/services/GitHub";
-import { buildLayerContext, buildReviewContext } from "@/lib/ai/context";
+import { buildLayerContext, buildReviewContext, buildReviewDiff } from "@/lib/ai/context";
 import {
   CHAT_SYSTEM,
   CLONE_ABSENT_CLAUSE,
@@ -48,8 +48,8 @@ const instructionsClause = (s: string) =>
     ? `\n\n## Additional instructions from the reviewer\n${s.trim()}`
     : "";
 
-export const guidedPrompt = (ctx: string, o: PromptOpts): string =>
-  `${GUIDED_SYSTEM}${instructionsClause(o.instructions)}${o.hasClone ? "" : CLONE_ABSENT_CLAUSE}\n\n# Pull request\n${ctx}`;
+export const guidedPrompt = (files: ReadonlyArray<S.PullFile>): string =>
+  `${GUIDED_SYSTEM}\n\n${buildReviewDiff(files)}`;
 
 export const layeredPrompt = (
   ctx: string,
@@ -93,6 +93,7 @@ export const chatPrompt = (
   ].join("\n");
 
 export interface AiRun {
+  readonly startedAt?: number;
   readonly text: string;
   readonly running: boolean;
   readonly error: string | null;
@@ -153,7 +154,8 @@ export function startBackground(
 ): Promise<void> {
   cancelBackground(key);
   let acc = "";
-  setRun(key, { text: "", running: true, error: null, progress: null });
+  const startedAt = Date.now();
+  setRun(key, { startedAt, text: "", running: true, error: null, progress: null });
   addActivity({ key, label, cancel: () => cancelBackground(key), returnTo });
   const program = Stream.runForEach(
     Stream.unwrap(
@@ -180,6 +182,7 @@ export function startBackground(
       Effect.sync(() => {
         acc += delta;
         setRun(key, {
+          startedAt,
           text: acc,
           running: true,
           error: null,

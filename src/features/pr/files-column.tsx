@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import type { FolderGroups } from "./folder-groups";
 import { GroupHeaders } from "./group-headers";
 import { FileRow } from "./file-row";
-import { type Guided, StepsList } from "./guided";
+import { type Guided, GuidedStatus, StepsList } from "./guided";
 import { type Layers, LayersColumn } from "./layers";
 
 export type FilesOrder = "path" | "layer" | "guided";
@@ -50,7 +50,6 @@ export function FilesColumn({
   foldNoise,
   layers,
   provider,
-  busyHint,
   width,
   onWidth,
 }: {
@@ -71,8 +70,6 @@ export function FilesColumn({
   foldNoise: boolean;
   layers: Layers;
   provider: string;
-  /** While the model reads: how far it got. */
-  busyHint?: string;
   width: number;
   onWidth: (w: number, done: boolean) => void;
 }) {
@@ -229,11 +226,16 @@ export function FilesColumn({
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto pb-6 scrollbar-thin">
         {showSteps ? (
-          guided.plan ? (
+          guided.running ? (
+            <div className="grid gap-2 px-4 pt-3 text-xs">
+              <GuidedStatus g={guided} />
+              <Button type="button" variant="ghost" size="sm" onClick={guided.cancel}>Stop review</Button>
+            </div>
+          ) : guided.plan ? (
             <StepsList g={guided} current={stepIndex} onPick={onStep} viewed={viewed} />
           ) : (
             <p className="px-4 pt-3 text-[12px] text-ink-3">
-              {busyHint ?? "The stops appear once the model has read the diff."}
+              {guided.error ?? "Start a guided review to see the stops here."}
             </p>
           )
         ) : fileOrder === "layer" ? (

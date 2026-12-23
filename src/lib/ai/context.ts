@@ -47,6 +47,10 @@ export function buildReviewContext(
     d.body?.trim() || "(no description)",
   ].join("\n");
 
+  return `${head}\n\n${buildReviewDiff(files)}`;
+}
+
+export function buildReviewDiff(files: ReadonlyArray<Pick<PullFile, "filename" | "patch" | "additions" | "deletions">>): string {
   const sorted = [...files].sort((a, b) => {
     const r = fileRank(a.filename) - fileRank(b.filename);
     if (r !== 0) return r;
@@ -93,7 +97,7 @@ export function buildReviewContext(
   }
   const footer = notes.length > 0 ? `\n\n## Note\n${notes.join(" ")}` : "";
 
-  return `${head}\n\n## Diff\n\n${blocks.join("\n\n")}${footer}`;
+  return `## Diff\n\n${blocks.join("\n\n")}${footer}`;
 }
 
 /**

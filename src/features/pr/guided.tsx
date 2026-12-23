@@ -1,3 +1,4 @@
+import type { PullFile } from "@/effect/schema";
 import { Effect } from "effect";
 import { ChevronDown, ChevronUp, MoreHorizontal, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,12 +26,12 @@ import {
   stepKey,
   type StepKind,
 } from "@/lib/guided";
+import { guidedStatus } from "@/lib/guided-status";
 import { cn } from "@/lib/utils";
 
 import {
   cancelBackground,
   guidedPrompt,
-  type PromptOpts,
   startBackground,
   useBackgroundRun,
 } from "./ai";
@@ -55,8 +56,8 @@ function providerAvailable(provider: string): Promise<boolean> {
  */
 export function useGuided(
   prKey: string,
-  context: string,
-  opts: { headSha: string; contextVersion?: string; cwd: string | null; provider: string } & PromptOpts,
+  files: readonly PullFile[] | undefined,
+  opts: { headSha: string; contextVersion?: string; cwd: string | null; provider: string },
 ) {
   const entry = useGuidedEntry(prKey);
   const key = `guided:${prKey}`;
@@ -65,7 +66,7 @@ export function useGuided(
   const [kindFilter, setKindFilter] = useState<StepKind | null>(null);
   const [shapeError, setShapeError] = useState<string | null>(null);
   const [available, setAvailable] = useState<boolean | null>(null);
-  const { headSha, contextVersion, cwd, instructions, hasClone, provider } = opts;
+  const { headSha, contextVersion, cwd, provider } = opts;
   const planRevision = contextVersion ? `${headSha}:${contextVersion}` : headSha;
   const at = entry?.at;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new plan starts at its first stop
@@ -81,12 +82,12 @@ export function useGuided(
     };
   }, [provider]);
   const start = useCallback(() => {
-    if (!context) return;
+    if (!files) return;
     setShapeError(null);
     startBackground(
       key,
-      guidedPrompt(context, { instructions, hasClone }),
-      cwd,
+      guidedPrompt(files),
+      null,
       "Reading the diff",
       (text) => {
         const p = parseGuided(text);
@@ -94,7 +95,7 @@ export function useGuided(
         else setShapeError("The model answered, but not in the shape asked. Try once more.");
       },
     );
-  }, [key, context, instructions, hasClone, cwd, prKey, planRevision]);
+  }, [key, files, prKey, planRevision]);
 
   const plan = entry?.plan ?? null;
   const steps = plan?.steps ?? [];
@@ -172,6 +173,8 @@ export function useGuided(
     start,
     cancel: () => cancelBackground(key),
     running: run_?.running ?? false,
+    startedAt: run_?.startedAt,
+    progress: run_?.progress ?? null,
     streamed: run_?.text.length ?? 0,
     /** Stops the model has written so far, read off the stream before it is parsed. */
     found: (run_?.text.match(/"path"\s*:/g) ?? []).length,
@@ -213,6 +216,18 @@ const VERDICT_WORD = {
 export const liftOf = (s: GuidedStep): string =>
   s.suggestion ?? (s.kind === "concern" || s.kind === "question" ? s.detail : "");
 
+export function GuidedStatus({ g }: { g: Guided }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - (g.startedAt ?? now)) / 1000));
+  return <span className="tnum text-ink-3">
+    {guidedStatus(g.found, g.streamed, g.progress)} · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+  </span>;
+}
+
 /** Above the description: what the model saw, the reading plan, and where you are in it. */
 export function GuidedBanner({
   g,
@@ -232,12 +247,8 @@ export function GuidedBanner({
       <div data-live className="ai-card mb-5 flex items-center gap-3 px-4 py-3 text-[13px]">
         <span className="ai-dot ai-live-dot size-2 rounded-full" aria-hidden />
         <span className="ai-live-copy flex-1 text-ink-2">
-          <span className="ai-live-title">Reading the diff with {name}…</span>{" "}
-          <span className="tnum text-ink-3">
-            {g.found
-              ? `${g.found} stop${g.found === 1 ? "" : "s"} so far`
-              : `${g.streamed} characters so far`}
-          </span>
+          <span className="ai-live-title">Diff-only review with {name}…</span>{" "}
+          <GuidedStatus g={g} />
         </span>
         <Button
           variant="ghost"

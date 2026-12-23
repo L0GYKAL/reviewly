@@ -41,7 +41,7 @@ import { rememberSelection } from "@/features/list/list";
 import { age } from "@/features/list/row";
 import { BranchReviewMenu, copyPullLink, MoreMenu } from "@/features/pr/actions";
 import { prContext } from "@/features/pr/ai";
-import { anchorDraft, commentVersion, formatInlineDrafts, mapDraft } from "@/features/pr/branch-review";
+import { anchorDraft, formatInlineDrafts, mapDraft } from "@/features/pr/branch-review";
 import { reserveDraftPublication } from "@/features/pr/offline-drafts";
 import { BranchReviewLink, currentPullDiff } from "@/features/pr/branch-review-link";
 import { AskDrawer, useAskRunning } from "@/features/pr/ask";
@@ -384,12 +384,11 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   );
   const agentCwd = branch ? null : clone;
   const promptOpts = { instructions: promptInstructions, hasClone: !!agentCwd };
-  const guided = useGuided(prKey, context, {
+  const guided = useGuided(prKey, fileSnapshot, {
     headSha: pull?.head.sha ?? "",
-    contextVersion: branch || localComments ? `${pull?.base.sha ?? ""}:${commentVersion(localComments)}` : undefined,
+    contextVersion: branch ? pull?.base.sha : undefined,
     cwd: agentCwd,
     provider: prefs.ai.provider,
-    ...promptOpts,
   });
   const layers = useLayers(prKey, files, context, {
     headSha: pull?.head.sha ?? "",
@@ -465,7 +464,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   // Settings: the tour starts on its own when a PR opens, once per PR, if the CLI is there.
   const autoToured = useRef<string | null>(null);
   useEffect(() => {
-    if (branch || !prefs.ai.autoTour || !context || guided.plan || guided.running) return;
+    if (branch || !prefs.ai.autoTour || !context || !fileSnapshot || guided.plan || guided.running) return;
     if (guided.available !== true || autoToured.current === prKey) return;
     autoToured.current = prKey;
     setOrder("guided");
@@ -473,6 +472,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   }, [
     branch?.key,
     prefs.ai.autoTour,
+    fileSnapshot,
     context,
     guided.plan,
     guided.running,
@@ -1668,7 +1668,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
               aria-busy={guided.running}
               data-running={guided.running ? "" : undefined}
               disabled={
-                !pull || !context || (guided.available === null && !guided.plan && !guided.running)
+                !pull || !context || !fileSnapshot || (guided.available === null && !guided.plan && !guided.running)
               }
               onClick={openAiReview}
               title={
@@ -1966,7 +1966,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
         <TabsTab value="files" id="pr-tab-files">
           Files <span className="pr-tab-count tnum">{files.length}</span>
         </TabsTab>
-        <TabsTab value="guided" id="pr-tab-guided">
+        <TabsTab value="guided" id="pr-tab-guided" disabled={!context || !fileSnapshot}>
           <Sparkles className="pr-tab-icon size-3.5" aria-hidden />
           Guided review
           {guided.plan ? (
@@ -2040,13 +2040,6 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
               foldNoise={prefs.hideNoise}
               layers={layers}
               provider={prefs.ai.provider}
-              busyHint={
-                guided.running
-                  ? guided.found
-                    ? `${guided.found} stop${guided.found === 1 ? "" : "s"} so far…`
-                    : "Reading the diff…"
-                  : undefined
-              }
               width={filesW}
               onWidth={onFilesWidth}
             />

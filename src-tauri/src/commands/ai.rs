@@ -1152,6 +1152,26 @@ async fn stream_provider(
     model: Option<String>,
     timeout_secs: Option<u64>,
 ) -> AppResult<(String, Option<f64>)> {
+    // A quick tour never inherits the checkout (or the desktop launch directory).
+    let scratch = if key.starts_with("guided:") {
+        Some(tempfile::tempdir()?)
+    } else {
+        None
+    };
+    // The empty workspace is not a repository. Use the diff-only timeout.
+    let timeout_secs = if scratch.is_some() {
+        Some(resolve_timeout(timeout_secs, AI_TIMEOUT).as_secs())
+    } else {
+        timeout_secs
+    };
+    let cwd = match &scratch {
+        Some(dir) => Some(
+            dir.path()
+                .to_str()
+                .ok_or_else(|| AppError::Other("Invalid temporary review directory".into()))?,
+        ),
+        None => cwd,
+    };
     match provider {
         "claude" => stream_claude(app, key, prompt, cwd, model.as_deref(), timeout_secs).await,
         "codex" => stream_codex(app, key, prompt, cwd, model.as_deref(), timeout_secs).await,
@@ -1220,7 +1240,9 @@ async fn stream_claude(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let spec_discovery = key.starts_with("spec-draft:");
-    if spec_discovery {
+    if key.starts_with("guided:") {
+        cmd.arg("--tools").arg("");
+    } else if spec_discovery {
         // A spec needs repository evidence, not an unrestricted coding agent.
         // Keep Claude's native search loop while preventing edits and shell work.
         cmd.arg("--tools").arg("Read,Glob,Grep");
@@ -1461,6 +1483,18 @@ async fn stream_codex(
         .arg("--json")
         .arg("--output-last-message")
         .arg(&out_path);
+    if key.starts_with("guided:") {
+        cmd.arg("--ephemeral");
+        for setting in [
+            "features.shell_tool=false",
+            "features.multi_agent=false",
+            "features.apps=false",
+            "features.plugins=false",
+            "web_search=\"disabled\"",
+        ] {
+            cmd.arg("-c").arg(setting);
+        }
+    }
     add_model(&mut cmd, "-m", model);
     cmd.arg("-")
         .stdin(Stdio::piped())
@@ -1528,6 +1562,23 @@ async fn stream_codex(
                             "phase": "writing",
                             "message": "Generating the structured spec draft",
                             "model": model,
+                        }),
+                    );
+                }
+                Some(event @ ("item.started" | "item.completed"))
+                    if key.starts_with("guided:")
+                        && v.pointer("/item/type").and_then(Value::as_str)
+                            == Some("command_execution") =>
+                {
+                    // Report activity without forwarding commands, paths or output.
+                    let running = event == "item.started";
+                    let _ = app.emit(
+                        "ai:progress",
+                        json!({
+                            "key": key,
+                            "provider": "codex",
+                            "phase": if running { "command" } else { "thinking" },
+                            "message": if running { "Running a local command" } else { "Analyzing the diff" },
                         }),
                     );
                 }
