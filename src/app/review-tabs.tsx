@@ -1,3 +1,4 @@
+import { useAgentTabs } from "./use-agent-tabs";
 import { useNavigate } from "@tanstack/react-router";
 import { GitBranch, GitPullRequest, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -64,6 +65,7 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
     onSelect();
     void navigate({ href: tab.href, replace });
   };
+  useAgentTabs({ host: auth.host, ready: !!account && session?.account === account, tabs, active: active?.key, select });
   // Keep this scope mounted even after the final tab closes.
   useKeyScope("review-tabs", (event) => {
     if (!session || session.account !== account || chord(event, true) !== shortcut) return;

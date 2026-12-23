@@ -1,3 +1,4 @@
+mod agent;
 mod auth;
 mod clients;
 mod commands;
@@ -308,6 +309,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent::agent_ready,
             // auth
             commands::auth::auth_status,
             commands::auth::auth_device_start,

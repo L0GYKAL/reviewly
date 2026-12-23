@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Open or focus an operator review in the local Reviewly desktop."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+
+def git(repo, *args):
+    result = subprocess.run(["git", "-C", repo, *args], text=True, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "Git could not resolve the target")
+    return result.stdout.rstrip("\n")
+
+
+def resolve_ref(repo, name):
+    if name == "HEAD":
+        name = git(repo, "symbolic-ref", "--quiet", "HEAD")
+    choices = [name] if name.startswith("refs/") else [
+        "refs/heads/" + name, "refs/remotes/" + name]
+    matches = [ref for ref in choices if ref.startswith(("refs/heads/", "refs/remotes/"))
+               and subprocess.run(["git", "-C", repo, "show-ref", "--verify", "--quiet", ref]).returncode == 0]
+    if len(matches) != 1:
+        raise ValueError(f"Missing or ambiguous branch {name!r}. Use an exact local or remote-tracking ref.")
+    return matches[0]
+
+
+def request(args):
+    op = args.op
+    if op == "list":
+        return {"op": op}
+    if op == "focus":
+        return {"op": op, "key": args.key}
+    if op == "pr":
+        value = args.target
+        host = None
+        sha = None
+        if value.startswith("https://"):
+            url = urlsplit(value)
+            if not url.hostname or url.username or url.password or url.port:
+                raise ValueError("Expected a GitHub pull request URL")
+            host = url.hostname
+            match = re.fullmatch(r"/([\w-]+/[\w.-]+)/pull/([1-9]\d*)(?:/(?:files|changes|commits(?:/([a-fA-F0-9]{40}|[a-fA-F0-9]{64}))?))?/?", url.path)
+            if match:
+                sha = match[3]
+        else:
+            match = re.fullmatch(r"([\w-]+/[\w.-]+)#([1-9]\d*)", value)
+        if not match:
+            raise ValueError("Use OWNER/REPO#NUMBER or a pull request URL")
+        if args.commit:
+            if not re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", args.commit) or (sha and sha.lower() != args.commit.lower()):
+                raise ValueError("Expected a matching full PR commit SHA")
+            sha = args.commit
+        return dict(op=op, repo=match[1], number=int(match[2]), host=host, sha=sha)
+    path = git(args.repo, "rev-parse", "--show-toplevel")
+    if op == "commit":
+        sha = git(path, "rev-parse", "--verify", "--end-of-options", args.revision + "^{commit}")
+        return dict(op=op, path=path, sha=sha)
+    head = resolve_ref(path, args.head)
+    base = resolve_ref(path, args.base)
+    if head == base:
+        raise ValueError("Choose different head and base branches")
+    return dict(op=op, path=path, head=head, base=base)
+
+
+def send(data):
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime or not os.path.isabs(runtime):
+        raise ValueError("Run in the operator's Linux desktop session")
+    directory = Path(runtime)
+    info = directory.stat()
+    if directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Expected a private XDG_RUNTIME_DIR")
+    endpoint = directory / "reviewly-tabs.sock"
+    payload = (json.dumps(data) + "\n").encode()
+    if len(payload) > 16384:
+        raise ValueError("Review target is too long")
+    deadline = None
+    while True:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(20)
+            try:
+                client.connect(str(endpoint))
+            except (FileNotFoundError, ConnectionRefusedError):
+                if data["op"] in ("list", "focus"):
+                    raise ValueError("No agent-enabled Reviewly session is ready")
+                if deadline is None:
+                    binary = Path.home() / ".local/bin/reviewly"
+                    subprocess.Popen([str(binary)], cwd=Path.home(), start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    deadline = time.monotonic() + 30
+                if time.monotonic() >= deadline:
+                    raise ValueError("Reviewly is not ready. Check sign-in and the installed build.")
+                time.sleep(0.2)
+                continue
+            client.sendall(payload)
+            with client.makefile("rb") as stream:
+                return json.loads(stream.readline())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true", help="Resolve without opening Reviewly")
+    commands = parser.add_subparsers(dest="op", required=True)
+    commands.add_parser("list", help="List open review tabs and their keys")
+    commands.add_parser("focus", help="Select an existing tab").add_argument("key")
+    pr = commands.add_parser("pr", help="Open OWNER/REPO#NUMBER or a PR URL")
+    pr.add_argument("target")
+    pr.add_argument("--commit", metavar="FULL_SHA")
+    branch = commands.add_parser("branch", help="Compare a branch against an explicit base")
+    branch.add_argument("head", nargs="?", default="HEAD")
+    branch.add_argument("--base", required=True)
+    commit = commands.add_parser("commit", help="Open a local Git revision")
+    commit.add_argument("revision", nargs="?", default="HEAD")
+    for command in [branch, commit]:
+        command.add_argument("--repo", default=".", help="Checkout or worktree directory")
+    args = parser.parse_args()
+    try:
+        data = request(args)
+        response = data if args.dry_run else send(data)
+        print(json.dumps(response, ensure_ascii=False))
+        return int("error" in response)
+    except (OSError, ValueError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

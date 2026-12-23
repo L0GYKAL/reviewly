@@ -1,0 +1,3 @@
+interface:
+  display_name: "Reviewly"
+  short_description: "Open commits, branches and PRs for operator review"
