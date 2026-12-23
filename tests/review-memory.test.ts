@@ -45,3 +45,42 @@ test("evicting PR files also expires the matching revision metadata", () => {
   stop();
   client.clear();
 });
+
+test("pressure trims already cached tabs, respects active observers and recovers", () => {
+  const client = new QueryClient();
+  const memory = limitReviewMemory(client);
+  const keys = Array.from({ length: 8 }, (_, i) => ["branch-review", "path", i, "main"]);
+  const active = new QueryObserver(client, { queryKey: keys[0], enabled: false });
+  const unsubscribe = active.subscribe(() => {});
+  const size = 1024 * 1024;
+  keys.forEach((key, i) => client.setQueryData(key, { files: [{ patch: String(i).repeat(size) }] }));
+  const retained = () => keys.filter((key) => client.getQueryData(key));
+  expect(retained()).toHaveLength(8);
+  memory.trim(size, 60_000);
+  expect(retained()).toEqual([keys[0], keys[7]]);
+  memory.trim(0, 0);
+  expect(retained()).toEqual([keys[0]]);
+  unsubscribe();
+  expect(retained()).toHaveLength(0);
+  memory.trim(size, 60_000);
+  client.setQueryData(keys[1], { files: [{ patch: "new" }] });
+  expect(retained()).toEqual([keys[1]]);
+  memory.trim(size, 60_000, Date.now() + 60_001);
+  expect(retained()).toHaveLength(0);
+  memory();
+  client.clear();
+});
+
+test("in-flight review survives eviction and returns data even with no retention", async () => {
+  const client = new QueryClient();
+  const memory = limitReviewMemory(client);
+  const key = ["pull", "org", "repo", 3, "snapshot"];
+  const snapshot = { files: [{ patch: "manual review" }] };
+  const result = client.fetchQuery({ queryKey: key, queryFn: async () => snapshot });
+  memory.trim(0, 0);
+  expect(client.isFetching()).toBe(1);
+  expect(await result).toEqual(snapshot);
+  expect(client.getQueryData(key)).toBeUndefined();
+  memory();
+  client.clear();
+});

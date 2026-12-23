@@ -1,3 +1,4 @@
+import { poll, useReviewMode } from "@/lib/review-activity";
 import { useOnline } from "@/app/online";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -27,6 +28,7 @@ export function BranchReviewScreen() {
   const search = useSearch({ from: "/local/$id/review" });
   const path = fromLocalId(id);
   const navigate = useNavigate();
+  const mode = useReviewMode();
   const auth = useAuth();
   const online = useOnline();
   const canFetch = online && !auth.offline;
@@ -110,7 +112,7 @@ export function BranchReviewScreen() {
   const latest = useEffectQuery(
     ["branch-review-revision", path, selectedHead, selectedBase],
     Effect.flatMap(Git, (g) => g.branchReviewRevision(path, selectedHead, selectedBase)),
-    { enabled: comparing && !!compare.data, retry: false, refetchInterval: 3_000, refetchOnWindowFocus: true },
+    { enabled: comparing && !!compare.data, retry: false, refetchInterval: poll(mode, 3_000), refetchOnWindowFocus: true },
   );
   const tracksOrigin = [selectedHead, selectedBase].some((ref) => ref.startsWith("refs/remotes/origin/"));
   const { refetch: fetchOrigin } = useEffectQuery(
@@ -119,7 +121,7 @@ export function BranchReviewScreen() {
     {
       enabled: canFetch && comparing && !!compare.data && tracksOrigin,
       retry: false,
-      refetchInterval: ({ state }) => state.status === "error" ? 60_000 : 15_000,
+      refetchInterval: ({ state }) => poll(mode, state.status === "error" ? 60_000 : 15_000),
       staleTime: 15_000,
       refetchOnWindowFocus: true,
     },

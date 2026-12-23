@@ -13,6 +13,19 @@ use state::AppState;
 use tauri::menu::{MenuBuilder, MenuItem, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 
+// Only expose aggregate available memory. Other platforms use activity alone.
+#[tauri::command]
+fn available_memory_mib() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let available = info.lines().find_map(|s| s.strip_prefix("MemAvailable:"))?;
+        Some(available.split_whitespace().next()?.parse::<u64>().ok()? / 1024)
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
@@ -309,6 +322,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            available_memory_mib,
             agent::agent_ready,
             // auth
             commands::auth::auth_status,

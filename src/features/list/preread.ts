@@ -1,10 +1,10 @@
+import { currentMode, useReviewMode } from "@/lib/review-activity";
 import { run } from "@/effect/runtime";
-import type * as S from "@/effect/schema";
 import { AppSettings } from "@/effect/services/AppSettings";
 import { prefsStore, readAheadEnabled, usePrefs } from "@/effect/services/Prefs";
 import type { Ranked } from "@/effect/services/Triage";
 import { prContext, startBackground, summaryPrompt } from "@/features/pr/ai";
-import { prefetchPull, pullKey } from "@/features/pr/model";
+import { loadReviewDiff } from "@/features/pr/model";
 import { getSummary, saveSummary } from "@/features/pr/plans-store";
 import { reviewInstructions, selectReviewSkills } from "@/lib/review-skills";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -34,7 +34,7 @@ function enqueue(id: string, manual = false) {
 }
 
 async function next(qc: QueryClient) {
-  if (busy) return;
+  if (busy || (!queue[0]?.manual && currentMode() !== "active")) return;
   const item = queue.shift();
   if (!item) return;
   const { id, manual } = item;
@@ -45,9 +45,10 @@ async function next(qc: QueryClient) {
     const m = id.match(/^([^/]+)\/([^#]+)#(\d+)$/);
     if (!m) return;
     const ref = { owner: m[1], repo: m[2], number: Number(m[3]) };
-    await prefetchPull(qc, ref);
-    const pull = qc.getQueryData<S.PullDetail>(pullKey(ref, "detail"));
-    const files = qc.getQueryData<ReadonlyArray<S.PullFile>>(pullKey(ref, "files"));
+    // Manual requests still work when the inactive cache budget is zero.
+    const snapshot = await loadReviewDiff(qc, ref).catch(() => null);
+    if (!snapshot) return;
+    const { pull, files } = snapshot;
     const prefs = prefsStore.get();
     if (!pull || !files || (!manual && !readAheadEnabled(prefs.ai))) return;
     const key = `${ref.owner}/${ref.repo}#${ref.number}`;
@@ -58,7 +59,7 @@ async function next(qc: QueryClient) {
       ).catch(() => false);
       const current = prefsStore.get().ai;
       if (
-        !available ||
+        !available || currentMode() !== "active" ||
         !readAheadEnabled(current) ||
         current.prereadConsent !== prefs.ai.prereadConsent
       )
@@ -111,6 +112,7 @@ export function queuePrereads(qc: QueryClient, ids: ReadonlyArray<string>) {
 
 /** Queue the first few pull requests of a list. Harmless to call again: nothing is read twice. */
 export function usePreread(items: ReadonlyArray<Ranked>, count = 3) {
+  const mode = useReviewMode();
   const qc = useQueryClient();
   const consent = usePrefs((p) => (readAheadEnabled(p.ai) ? p.ai.prereadConsent : ""));
   const ids = items
@@ -119,8 +121,8 @@ export function usePreread(items: ReadonlyArray<Ranked>, count = 3) {
     .map((i) => `${i.owner}/${i.repoName}#${i.number}`)
     .join(",");
   useEffect(() => {
-    if (consent && ids) queuePrereads(qc, ids.split(","));
-  }, [ids, consent, qc]);
+    if (mode === "active" && consent && ids) queuePrereads(qc, ids.split(","));
+  }, [ids, consent, qc, mode]);
 }
 
 /** Read one pull request now, ahead of the queue. */

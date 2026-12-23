@@ -1,3 +1,4 @@
+import { poll, useReviewMode } from "@/lib/review-activity";
 import { useOnline } from "@/app/online";
 import { syncOfflineReviews } from "@/lib/offline-review-sync";
 import { useAuth } from "@/effect/services/Auth";
@@ -66,7 +67,7 @@ export const isReviewablePull = (pull: Pick<S.PullDetail, "state" | "merged"> | 
   Boolean(pull && pull.state === "open" && pull.merged !== true);
 
 /** Both query consumers share one consistent snapshot of the base and head. */
-function loadReviewDiff(client: QueryClient, ref: PrRef) {
+export function loadReviewDiff(client: QueryClient, ref: PrRef) {
   return client.fetchQuery({
     queryKey: pullKey(ref, "snapshot"),
     queryFn: () => run(Effect.flatMap(GitHub, (github) => github.reviewDiff(ref))),
@@ -93,10 +94,8 @@ export function prefetchPull(qc: QueryClient, ref: PrRef) {
 
 // Only the active review mounts these queries. Follow the conversation without reloading the diff.
 const COMMENT_REFRESH_MS = 30_000;
-const conversationRefresh = {
+const conversationOptions = {
   staleTime: COMMENT_REFRESH_MS,
-  refetchInterval: ({ state }: { state: { status: string } }) =>
-    state.status === "error" ? 120_000 : COMMENT_REFRESH_MS,
   refetchOnWindowFocus: true,
 };
 const reviewUpdateInterval = 15_000;
@@ -104,6 +103,12 @@ const retainDiffOnFocus = { refetchOnWindowFocus: false, refetchOnReconnect: fal
 
 /** Everything the PR page reads, as parallel queries. The page draws what has arrived. */
 export function usePullRequest(ref: PrRef, enabled = true) {
+  const mode = useReviewMode();
+  const conversationRefresh = {
+    ...conversationOptions,
+    refetchInterval: ({ state }: { state: { status: string } }) =>
+      poll(mode, state.status === "error" ? 120_000 : COMMENT_REFRESH_MS),
+  };
   const key = (name: string) => pullKey(ref, name);
   const qc = useQueryClient();
   const auth = useAuth();
@@ -165,7 +170,7 @@ export function usePullRequest(ref: PrRef, enabled = true) {
     retry: false,
     staleTime: reviewUpdateInterval,
     refetchOnWindowFocus: true,
-    refetchInterval: ({ state }) => state.status === "error" ? 60_000 : reviewUpdateInterval,
+    refetchInterval: ({ state }) => poll(mode, state.status === "error" ? 60_000 : reviewUpdateInterval),
   });
   const updateAvailable = !!(latest.data && pull.data &&
     (latest.data.head !== pull.data.head.sha || latest.data.base !== pull.data.base.sha));
@@ -177,8 +182,8 @@ export function usePullRequest(ref: PrRef, enabled = true) {
     // Running CI is a live surface. Poll quickly while work is in flight, then
     // stop completely as soon as the head commit settles.
     refetchInterval: (q) => {
-      if (q.state.error) return 30_000;
-      return q.state.data?.check_runs.some((r) => r.status !== "completed") ? 3_000 : false;
+      if (q.state.error) return poll(mode, 30_000);
+      return q.state.data?.check_runs.some((r) => r.status !== "completed") ? poll(mode, 3_000) : false;
     },
   });
   const threads = useMemo(

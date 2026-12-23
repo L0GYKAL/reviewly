@@ -21,22 +21,28 @@ function sourceUnits({ queryKey: key, state: { data } }: Query): number {
  * (including disabled offline observers), in-flight work, or persisted data. */
 export function limitReviewMemory(client: QueryClient, budget = 8 * 1024 * 1024) {
   const cache = client.getQueryCache();
-  const inactive = new Map<Query, number>();
+  const inactive = new Map<Query, { units: number; since: number }>();
+  let maxAge = Infinity;
   let total = 0;
-  return cache.subscribe(({ type, query }) => {
+  const stop = cache.subscribe(({ type, query }) => {
     if (type !== "updated" && type !== "observerAdded" && type !== "observerRemoved" && type !== "removed") return;
     if (inactive.has(query)) {
-      total -= inactive.get(query)!;
+      total -= inactive.get(query)!.units;
       inactive.delete(query);
     }
     if (type === "removed" || query.getObserversCount() || query.state.fetchStatus !== "idle") return;
     const units = sourceUnits(query);
     if (!units) return;
-    inactive.set(query, units);
+    inactive.set(query, { units, since: Date.now() });
     total += units;
+    trim();
+  });
+  function trim(limit = budget, age = maxAge, now = Date.now()) {
+    budget = limit;
+    maxAge = age;
     // QueryCache emits "removed" synchronously, updating the running total.
     for (const oldest of inactive.keys()) {
-      if (total <= budget) break;
+      if (total <= budget && now - inactive.get(oldest)!.since < maxAge) break;
       cache.remove(oldest);
       // A reopened PR must not pair freshly fetched files with a still-fresh
       // detail query from the previous head.
@@ -47,5 +53,6 @@ export function limitReviewMemory(client: QueryClient, budget = 8 * 1024 * 1024)
         else detail?.invalidate();
       }
     }
-  });
+  }
+  return Object.assign(stop, { trim });
 }

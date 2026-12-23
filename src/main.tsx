@@ -1,7 +1,9 @@
+import { limits, monitorReviews } from "@/lib/review-activity";
 import { ErrorBoundary } from "@/app/error-boundary";
 import { router } from "@/app/router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
+import { clearHighlightCache } from "@/lib/lang";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { limitReviewMemory } from "@/lib/review-memory";
@@ -22,7 +24,11 @@ const queryClient = new QueryClient({
   },
 });
 
-limitReviewMemory(queryClient);
+const memory = limitReviewMemory(queryClient);
+monitorReviews((mode) => {
+  memory.trim(limits[mode].units, limits[mode].age);
+  if (mode === "sleep") clearHighlightCache();
+});
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

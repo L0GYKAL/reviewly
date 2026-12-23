@@ -67,6 +67,11 @@ const HIGHLIGHT_CACHE_UNITS = 2 * 1024 * 1024;
 let cachedUnits = 0;
 const highlightCache = new Map<string, string>();
 
+export function clearHighlightCache() {
+  highlightCache.clear();
+  cachedUnits = 0;
+}
+
 export function detectLanguage(filename: string): string {
   const base = filename.split("/").pop()?.toLowerCase() ?? filename;
   if (FILENAME_TO_LANG[base]) return FILENAME_TO_LANG[base];

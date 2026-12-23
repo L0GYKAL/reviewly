@@ -1,3 +1,4 @@
+import { useReviewMode } from "@/lib/review-activity";
 import { useKeyScope } from "@/app/keys";
 import { StatePanel } from "@/components/state-panel";
 import { Button } from "@/components/ui/button";
@@ -124,15 +125,16 @@ export function List({
       .querySelector(`[data-id="${CSS.escape(selected.id)}"]`)
       ?.scrollIntoView({ block: "nearest" });
   }, [selected]);
+  const mode = useReviewMode();
   // The selected pull request's detail and files come in behind the cursor, so ↵ opens a page that is already there.
   const qc = useQueryClient();
   useEffect(() => {
-    if (!selected?.owner || !selected.repoName || !selected.number) return;
+    if (mode !== "active" || !selected?.owner || !selected.repoName || !selected.number) return;
     if (selected.kind !== "pr" && selected.kind !== "mention") return;
     const ref = { owner: selected.owner, repo: selected.repoName, number: selected.number };
     const t = setTimeout(() => void prefetchPull(qc, ref).catch(() => {}), 350);
     return () => clearTimeout(t);
-  }, [selected, qc]);
+  }, [selected, qc, mode]);
 
   const move = useCallback(
     (d: number) => {

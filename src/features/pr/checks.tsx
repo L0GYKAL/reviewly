@@ -1,3 +1,4 @@
+import { poll, useReviewMode } from "@/lib/review-activity";
 import { toast } from "@/app/toast";
 import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
@@ -323,6 +324,7 @@ function CheckRow({
   useEffect(() => {
     if (r.status !== "completed") setQueued(false);
   }, [r.status]);
+  const mode = useReviewMode();
   const failed = isFailed(r);
   const running = r.status !== "completed";
   const ann = useEffectQuery(
@@ -338,7 +340,7 @@ function CheckRow({
       enabled: open && !!jobId,
       staleTime: 1_500,
       refetchInterval: (query) =>
-        query.state.data && query.state.data.status !== "completed" ? 2_500 : false,
+        query.state.data && query.state.data.status !== "completed" ? poll(mode, 2_500) : false,
     },
   );
   const expandable = failed || !!r.output?.summary || !!jobId;

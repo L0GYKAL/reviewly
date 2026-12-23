@@ -1,3 +1,4 @@
+import { limits, useReviewMode } from "@/lib/review-activity";
 import { Button } from "@/components/ui/button";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { Effect } from "effect";
@@ -365,6 +366,7 @@ export function ReadPane({
     return indices;
   }, [composing, fileIndex, guided.plan, guided.step, target, view]);
   const getFileKey = useCallback((index: number) => files[index]?.filename ?? index, [files]);
+  const mode = useReviewMode();
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: files.length,
     getScrollElement: () => scrollRef.current,
@@ -375,7 +377,7 @@ export function ReadPane({
     getItemKey: getFileKey,
     // Use the live layout height even if a queued observer entry predates a click.
     measureElement: (row) => row.offsetHeight,
-    overscan: 2,
+    overscan: limits[mode].overscan,
     scrollMargin: listOffset,
     rangeExtractor: (range) =>
       [...new Set([
