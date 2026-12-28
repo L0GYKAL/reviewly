@@ -419,7 +419,13 @@ export function ReadPane({
     virtualizer.cancelScroll();
     const remaining = list.offsetTop + list.offsetHeight - section.offsetHeight;
     reserveViewport(remaining < top + root.clientHeight ? top : 0);
-    if (top < root.scrollTop) root.scrollTop = top;
+    if (top < root.scrollTop) {
+      root.scrollTop = top;
+      // WebKit delivers the native scroll event after the fold has already
+      // changed the range. Let the virtualizer see the new anchor before it
+      // measures the shorter file and corrects against the previous offset.
+      root.dispatchEvent(new Event("scroll"));
+    }
   }, [fileIndex, reserveViewport, scrollRef, virtualizer]);
   const setFileOpen = useCallback((path: string, open: boolean, isViewed?: boolean) => {
     const index = fileIndex.get(path);
