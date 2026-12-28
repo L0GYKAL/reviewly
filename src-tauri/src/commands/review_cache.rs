@@ -219,7 +219,7 @@ pub async fn gh_refresh_review_cache(
     // passes. Drop the credentials at return instead of caching across runs.
     let Some(credentials) = tokio::task::spawn_blocking(creds::load_credentials)
         .await
-        .map_err(|error| AppError::Other(format!("read offline account: {error}")))?
+        .map_err(|error| AppError::Other(format!("read offline account: {error}")))??
     else {
         return Ok(vec!["paused"]);
     };
