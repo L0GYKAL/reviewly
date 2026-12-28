@@ -29,11 +29,10 @@ function covers(previous: OfflineReviewTarget | undefined, target: OfflineReview
 /** Run one background download at a time, with detected updates ahead of the initial backfill. */
 export function createOfflineReviewQueue(
   connectedScope: () => string | null,
-  download: (review: OfflineReviewTarget) => Promise<Outcome>,
+  download: (reviews: OfflineReviewTarget[]) => Promise<readonly Outcome[]>,
 ) {
   let scope: string | null = null;
   let running: Promise<void> | undefined;
-  let active: OfflineReviewTarget | undefined;
   const pending = new Map<string, OfflineReviewTarget>();
   const urgent = new Set<string>();
   const completed = new Map<string, OfflineReviewTarget>();
@@ -41,31 +40,38 @@ export function createOfflineReviewQueue(
   async function drain() {
     while (pending.size && connectedScope() === scope) {
       const currentScope = scope;
-      const key = urgent.values().next().value ?? pending.keys().next().value!;
-      const review = pending.get(key)!;
-      pending.delete(key);
-      urgent.delete(key);
-      active = review;
-      let outcome: Outcome;
+      // Leave entries pending until Rust confirms the processed prefix. A new
+      // revision can replace one while its old snapshot is being checked.
+      const keys: string[] = [];
+      for (const key of urgent) {
+        keys.push(key);
+        if (keys.length === 128) break;
+      }
+      for (const key of pending.keys()) {
+        if (keys.length === 128) break;
+        if (!urgent.has(key)) keys.push(key);
+      }
+      const batch = keys.map((key) => pending.get(key)!);
+      let outcomes: readonly Outcome[];
       try {
-        outcome = await download(review);
+        outcomes = await download(batch);
       } catch (error) {
         console.warn("[offline-review] cache sync failed", error);
-        outcome = "paused";
-      } finally {
-        active = undefined;
+        outcomes = ["paused"];
       }
       if (currentScope !== scope) continue;
-      if (outcome === "saved" || outcome === "current" || outcome === "unavailable") {
-        completed.set(key, review);
-      } else if (outcome === "paused") {
-        // Resume after the next connected sync pass. A newer target already in
-        // the queue should take precedence over the interrupted download.
-        if (!pending.has(key)) {
-          pending.set(key, review);
+      if (!outcomes.length || outcomes.length > batch.length) return;
+      for (const [index, outcome] of outcomes.entries()) {
+        const key = keys[index];
+        const review = batch[index];
+        if (outcome === "paused") {
           urgent.add(key);
+          return;
         }
-        return;
+        if (pending.get(key) !== review) continue;
+        pending.delete(key);
+        urgent.delete(key);
+        if (outcome !== "retry") completed.set(key, review);
       }
     }
   }
@@ -76,15 +82,13 @@ export function createOfflineReviewQueue(
       if (!nextScope) return Promise.resolve();
       if (scope !== nextScope) {
         scope = nextScope;
-        active = undefined;
         pending.clear();
         urgent.clear();
         completed.clear();
       }
       for (const target of targets) {
         const key = keyOf(target);
-        if (covers(completed.get(key), target) ||
-            (active && keyOf(active) === key && covers(active, target))) continue;
+        if (covers(completed.get(key), target)) continue;
         if (!covers(pending.get(key), target)) pending.set(key, target);
         if (prioritize) urgent.add(key);
       }
@@ -102,17 +106,15 @@ function connectedAccount(): string | null {
 }
 
 let blocked: { account: string; until: number } | undefined;
-const offlineReviews = createOfflineReviewQueue(connectedAccount, async (review) => {
+const offlineReviews = createOfflineReviewQueue(connectedAccount, async (reviews) => {
   const account = connectedAccount();
-  if (!account || (blocked?.account === account && blocked.until > Date.now())) return "paused";
+  if (!account || (blocked?.account === account && blocked.until > Date.now())) return ["paused"];
   const host = authStore.get().host;
-  const outcome = await run(Effect.flatMap(Tauri, (tauri) =>
-    tauri.invoke("gh_refresh_review_cache", { host, review }, Outcome),
+  const outcomes = await run(Effect.flatMap(Tauri, (tauri) =>
+    tauri.invoke("gh_refresh_review_cache", { host, reviews }, Schema.Array(Outcome)),
   ));
-  if (outcome === "paused") blocked = { account, until: Date.now() + 60_000 };
-  // Local cache hits stay cheap. Pace actual downloads during a large backfill.
-  if (outcome === "saved") await new Promise((resolve) => setTimeout(resolve, 250));
-  return outcome;
+  if (outcomes.includes("paused")) blocked = { account, until: Date.now() + 60_000 };
+  return outcomes;
 });
 
 export function syncOfflineReviews(targets: readonly OfflineReviewTarget[], prioritize = false): void {

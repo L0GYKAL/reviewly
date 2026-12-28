@@ -209,22 +209,52 @@ pub async fn gh_refresh_review_cache(
     app: AppHandle,
     state: State<'_, AppState>,
     host: String,
-    review: OfflineReviewTarget,
-) -> AppResult<&'static str> {
-    let Some(credentials) = creds::load_credentials()? else {
-        return Ok("paused");
+    reviews: Vec<OfflineReviewTarget>,
+) -> AppResult<Vec<&'static str>> {
+    if reviews.is_empty() || reviews.len() > 128 {
+        return Err(AppError::Other("Invalid offline review batch size".into()));
+    }
+    let generation = creds::auth_generation();
+    // The blocking keyring lookup happens once, including for all-cache-hit
+    // passes. Drop the credentials at return instead of caching across runs.
+    let Some(credentials) = tokio::task::spawn_blocking(creds::load_credentials)
+        .await
+        .map_err(|error| AppError::Other(format!("read offline account: {error}")))?
+    else {
+        return Ok(vec!["paused"]);
     };
     let instance = GitHubInstance::from_host(&credentials.host)?;
     if !instance.host.eq_ignore_ascii_case(&host) {
-        return Ok("paused");
+        return Ok(vec!["paused"]);
     }
-    let path = cache_path(
-        &app,
-        &credentials,
-        &review.owner,
-        &review.repo,
-        review.number,
-    )?;
+    let start = std::time::Instant::now();
+    let mut outcomes = Vec::with_capacity(reviews.len());
+    for review in reviews {
+        if generation != creds::auth_generation() {
+            outcomes.push("paused");
+            break;
+        }
+        let outcome = refresh_one(&app, &state, &credentials, generation, review).await?;
+        outcomes.push(outcome);
+        if outcome == "saved" {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        // Give newly detected updates priority over long backfills.
+        if outcome == "paused" || start.elapsed() >= std::time::Duration::from_secs(2) {
+            break;
+        }
+    }
+    Ok(outcomes)
+}
+
+async fn refresh_one(
+    app: &AppHandle,
+    state: &AppState,
+    credentials: &StoredCredentials,
+    generation: u64,
+    review: OfflineReviewTarget,
+) -> AppResult<&'static str> {
+    let path = cache_path(app, credentials, &review.owner, &review.repo, review.number)?;
     let read_path = path.clone();
     let cached = tokio::task::spawn_blocking(move || read_review(&read_path))
         .await
@@ -235,9 +265,12 @@ pub async fn gh_refresh_review_cache(
     {
         return Ok("current");
     }
+    if generation != creds::auth_generation() {
+        return Ok("paused");
+    }
     let snapshot = match fetch_review(
-        &state,
-        &credentials,
+        state,
+        credentials,
         &review.owner,
         &review.repo,
         review.number,
@@ -263,6 +296,9 @@ pub async fn gh_refresh_review_cache(
         }) => return Ok("unavailable"),
         Err(_) => return Ok("retry"),
     };
+    if generation != creds::auth_generation() {
+        return Ok("paused");
+    }
     if !review.covered_by(&snapshot.pull) {
         return Ok("retry");
     }

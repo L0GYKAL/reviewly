@@ -1,6 +1,15 @@
 use crate::error::{AppError, AppResult};
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+// Invalidate ongoing offline batches when the desktop switches credentials.
+// No token is stored here or sent to the webview.
+static AUTH_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn auth_generation() -> u64 {
+    AUTH_GENERATION.load(Ordering::Acquire)
+}
 
 const SERVICE: &str = "dev.volnei.reviewly";
 const ACCOUNT: &str = "github";
@@ -142,6 +151,7 @@ pub fn save_token(host: &str, token: &str) -> AppResult<()> {
     })
     .map_err(|e| AppError::Other(format!("encode credentials: {e}")))?;
     entry()?.set_password(&value)?;
+    AUTH_GENERATION.fetch_add(1, Ordering::Release);
     Ok(())
 }
 
@@ -167,10 +177,14 @@ pub fn load_credentials() -> AppResult<Option<StoredCredentials>> {
 }
 
 pub fn delete_token() -> AppResult<()> {
+    AUTH_GENERATION.fetch_add(1, Ordering::Release);
     if dev_token().is_some() {
         return Ok(());
     }
-    match entry()?.delete_credential() {
+    let result = entry()?.delete_credential();
+    // Also invalidate a batch started while the keyring was processing logout.
+    AUTH_GENERATION.fetch_add(1, Ordering::Release);
+    match result {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.into()),
     }
