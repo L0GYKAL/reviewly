@@ -7,24 +7,34 @@ use crate::state::AppState;
 
 #[tauri::command]
 pub async fn gh_list_review_comments(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     owner: String,
     repo: String,
     number: u64,
 ) -> AppResult<Vec<ReviewThread>> {
-    let token = creds::require_token()?;
-    github::list_review_comments(&state, &token, &owner, &repo, number).await
+    let read =
+        super::discussion_cache::DiscussionRead::start(&app, &owner, &repo, number, "comments")
+            .await?;
+    let token = &read.credentials.token;
+    let data = github::list_review_comments(&state, token, &owner, &repo, number).await?;
+    read.save(data).await
 }
 
 #[tauri::command]
 pub async fn gh_list_issue_comments(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     owner: String,
     repo: String,
     number: u64,
 ) -> AppResult<serde_json::Value> {
-    let token = creds::require_token()?;
-    github::list_issue_comments(&state, &token, &owner, &repo, number).await
+    let read =
+        super::discussion_cache::DiscussionRead::start(&app, &owner, &repo, number, "discussion")
+            .await?;
+    let token = &read.credentials.token;
+    let data = github::list_issue_comments(&state, token, &owner, &repo, number).await?;
+    read.save(data).await
 }
 
 #[tauri::command]

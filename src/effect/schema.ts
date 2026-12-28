@@ -371,6 +371,8 @@ export type PullFile = typeof PullFile.Type;
 
 export const PullReviewDiff = S.Struct({ pull: PullDetail, files: S.Array(PullFile) });
 export type PullReviewDiff = typeof PullReviewDiff.Type;
+export const CachedReview = S.Struct({ ...PullReviewDiff.fields, conversation: S.optionalKey(S.Unknown) });
+export type CachedReview = typeof CachedReview.Type;
 
 export const LocalBranchReviewRefs = S.Struct({
   current: S.String,

@@ -670,16 +670,31 @@ pub struct ReviewThreadGraphQL {
 /// back to the thread node id.
 #[tauri::command]
 pub async fn gh_list_review_threads(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     owner: String,
     repo: String,
     number: u64,
 ) -> AppResult<Vec<ReviewThreadGraphQL>> {
-    let token = creds::require_token()?;
-    let q = r#"query($o: String!, $r: String!, $n: Int!) {
+    let read =
+        super::discussion_cache::DiscussionRead::start(&app, &owner, &repo, number, "threads")
+            .await?;
+    let threads = list_review_threads(&state, &read.credentials.token, &owner, &repo, number).await?;
+    read.save(threads).await
+}
+
+pub(super) async fn list_review_threads(
+    state: &AppState,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+) -> AppResult<Vec<ReviewThreadGraphQL>> {
+    let q = r#"query($o: String!, $r: String!, $n: Int!, $after: String) {
         repository(owner: $o, name: $r) {
             pullRequest(number: $n) {
-                reviewThreads(first: 100) {
+                reviewThreads(first: 100, after: $after) {
+                    pageInfo { hasNextPage endCursor }
                     nodes {
                         id
                         isResolved
@@ -708,7 +723,15 @@ pub async fn gh_list_review_threads(
     }
     #[derive(Deserialize)]
     struct Threads {
+        #[serde(rename = "pageInfo")]
+        page: Page,
         nodes: Vec<Thread>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Page {
+        has_next_page: bool,
+        end_cursor: Option<String>,
     }
     #[derive(Deserialize)]
     struct Thread {
@@ -731,19 +754,18 @@ pub async fn gh_list_review_threads(
         database_id: Option<u64>,
     }
 
-    let r: R = graphql(
-        &state,
-        &token,
-        q,
-        json!({ "o": owner, "r": repo, "n": number }),
-    )
-    .await?;
-    Ok(r.repository
-        .pr
-        .review_threads
-        .nodes
-        .into_iter()
-        .map(|t| ReviewThreadGraphQL {
+    let mut after: Option<String> = None;
+    let mut threads = Vec::new();
+    loop {
+        let r: R = graphql(
+            state,
+            token,
+            q,
+            json!({ "o": owner, "r": repo, "n": number, "after": after }),
+        )
+        .await?;
+        let page = r.repository.pr.review_threads;
+        threads.extend(page.nodes.into_iter().map(|t| ReviewThreadGraphQL {
             id: t.id,
             is_resolved: t.is_resolved,
             path: t.path,
@@ -755,8 +777,17 @@ pub async fn gh_list_review_threads(
                 .into_iter()
                 .filter_map(|c| c.database_id)
                 .collect(),
-        })
-        .collect())
+        }));
+        if !page.page.has_next_page {
+            break;
+        }
+        let next = page.page.end_cursor;
+        if next.is_none() || next == after {
+            return Err(AppError::Other("Incomplete review thread page".into()));
+        }
+        after = next;
+    }
+    Ok(threads)
 }
 
 /* ─────────────────────── GitHub activity (settings card) ─────────────────────── */

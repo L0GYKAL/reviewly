@@ -42,7 +42,7 @@ fn snapshot_path(
     directory.join(format!("{:x}.json", identity.finalize()))
 }
 
-fn write_snapshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_snapshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if bytes.len() as u64 > MAX_REVIEW_BYTES {
         return Err(io::Error::other("review is larger than the offline cache"));
     }
@@ -55,7 +55,7 @@ fn write_snapshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn cache_path(
+pub(super) fn cache_path(
     app: &AppHandle,
     credentials: &StoredCredentials,
     owner: &str,
@@ -76,20 +76,30 @@ fn cache_path(
     ))
 }
 
+#[derive(Serialize)]
+pub struct CachedReview {
+    #[serde(flatten)]
+    diff: ReviewDiff,
+    conversation: serde_json::Value,
+}
+
 #[tauri::command]
 pub async fn gh_cached_review_diff(
     app: AppHandle,
     owner: String,
     repo: String,
     number: u64,
-) -> AppResult<Option<ReviewDiff>> {
+) -> AppResult<Option<CachedReview>> {
     let Some(credentials) = creds::load_credentials()? else {
         return Ok(None);
     };
     let path = cache_path(&app, &credentials, &owner, &repo, number)?;
     tokio::task::spawn_blocking(move || match fs::read(&path) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(review) => Ok(Some(review)),
+            Ok(diff) => Ok(Some(CachedReview {
+                diff,
+                conversation: super::discussion_cache::read(&path),
+            })),
             Err(error) => {
                 tracing::warn!("offline review cache could not be decoded: {error}");
                 Ok(None)
@@ -302,8 +312,19 @@ async fn refresh_one(
     if !review.covered_by(&snapshot.pull) {
         return Ok("retry");
     }
-    let (_, result) = save_review(path, snapshot).await?;
+    let (_, result) = save_review(path.clone(), snapshot).await?;
     result?;
+    if generation == creds::auth_generation() {
+        super::discussion_cache::refresh(
+            state,
+            credentials,
+            path,
+            &review.owner,
+            &review.repo,
+            review.number,
+        )
+        .await;
+    }
     Ok("saved")
 }
 

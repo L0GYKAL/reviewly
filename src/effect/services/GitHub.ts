@@ -32,7 +32,7 @@ export class GitHub extends Context.Service<
     readonly files: (ref: PrRef) => Fx<ReadonlyArray<S.PullFile>>;
     readonly commitReview: (ref: PrRef, sha: string, offline: boolean) => Fx<S.CommitReview>;
     readonly reviewDiff: (ref: PrRef) => Fx<S.PullReviewDiff>;
-    readonly cachedReviewDiff: (ref: PrRef) => Fx<S.PullReviewDiff | null>;
+    readonly cachedReviewDiff: (ref: PrRef) => Fx<S.CachedReview | null>;
     readonly reviewComments: (ref: PrRef) => Fx<ReadonlyArray<S.ReviewComment>>;
     readonly reviewThreads: (ref: PrRef) => Fx<ReadonlyArray<S.ReviewThreadGraphQL>>;
     readonly reviews: (ref: PrRef) => Fx<ReadonlyArray<S.Review>>;
@@ -215,7 +215,7 @@ export const GitHubLive = Layer.effect(
         t.invoke("gh_commit_review", { owner, repo, sha, offline }, S.CommitReview),
       reviewDiff: (ref) => t.invoke("gh_review_diff", pr(ref), S.PullReviewDiff),
       cachedReviewDiff: (ref) =>
-        t.invoke("gh_cached_review_diff", pr(ref), Schema.NullOr(S.PullReviewDiff)),
+        t.invoke("gh_cached_review_diff", pr(ref), Schema.NullOr(S.CachedReview)),
       reviewComments: (ref) =>
         t.invoke("gh_list_review_comments", pr(ref), Schema.Array(S.ReviewComment)),
       reviewThreads: (ref) =>

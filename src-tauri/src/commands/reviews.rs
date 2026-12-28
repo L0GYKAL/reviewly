@@ -7,13 +7,18 @@ use crate::state::AppState;
 
 #[tauri::command]
 pub async fn gh_list_reviews(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     owner: String,
     repo: String,
     number: u64,
 ) -> AppResult<Vec<Review>> {
-    let token = creds::require_token()?;
-    github::list_reviews(&state, &token, &owner, &repo, number).await
+    let read =
+        super::discussion_cache::DiscussionRead::start(&app, &owner, &repo, number, "reviews")
+            .await?;
+    let token = &read.credentials.token;
+    let data = github::list_reviews(&state, token, &owner, &repo, number).await?;
+    read.save(data).await
 }
 
 #[tauri::command]

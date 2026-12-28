@@ -1,4 +1,5 @@
 import { poll, useReviewMode } from "@/lib/review-activity";
+import { offlineDiscussion } from "@/lib/offline-discussion";
 import { useOnline } from "@/app/online";
 import { syncOfflineReviews } from "@/lib/offline-review-sync";
 import { useAuth } from "@/effect/services/Auth";
@@ -20,7 +21,7 @@ export interface Thread {
   readonly comments: ReadonlyArray<S.ReviewComment>;
 }
 
-function buildThreads(
+export function buildThreads(
   comments: ReadonlyArray<S.ReviewComment>,
   gql: ReadonlyArray<S.ReviewThreadGraphQL>,
 ): Thread[] {
@@ -186,10 +187,12 @@ export function usePullRequest(ref: PrRef, enabled = true) {
       return q.state.data?.check_runs.some((r) => r.status !== "completed") ? poll(mode, 3_000) : false;
     },
   });
-  const threads = useMemo(
-    () => buildThreads(reviewComments.data ?? [], reviewThreads.data ?? []),
-    [reviewComments.data, reviewThreads.data],
-  );
+  const saved = useMemo(() => offlineDiscussion(cached.data?.conversation), [cached.data?.conversation]);
+  // Use the last successful response while offline or reconnecting. An empty
+  // live array is authoritative, including when a comment was deleted.
+  const comments = reviewComments.data ?? saved.comments;
+  const metadata = reviewThreads.data ?? saved.threads;
+  const threads = useMemo(() => buildThreads(comments ?? [], metadata ?? []), [comments, metadata]);
   const refresh = useCallback(
     () => qc.invalidateQueries({ queryKey: ["pull", ref.owner, ref.repo, ref.number] }),
     [qc, ref.owner, ref.repo, ref.number],
@@ -202,8 +205,11 @@ export function usePullRequest(ref: PrRef, enabled = true) {
   return {
     pull: savedDiff ? { ...pull, data: savedDiff.pull } : pull,
     files: savedDiff ? { ...files, data: savedDiff.files } : files,
-    reviews,
-    issueComments,
+    reviews: { ...reviews, data: reviews.data ?? saved.reviews },
+    issueComments: { ...issueComments, data: issueComments.data ?? saved.discussion },
+    discussionIncomplete: offline && !cached.isFetching && (
+      !comments || !metadata || !(reviews.data ?? saved.reviews) || !(issueComments.data ?? saved.discussion)
+    ),
     commits,
     checks,
     threads,

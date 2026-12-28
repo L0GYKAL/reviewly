@@ -581,9 +581,17 @@ pub async fn list_reviews(
     number: u64,
 ) -> AppResult<Vec<Review>> {
     let url = format!("{API}/repos/{owner}/{repo}/pulls/{number}/reviews");
-    let mut reviews = Vec::new();
+    list_conversation_pages(state, token, &url).await
+}
+
+async fn list_conversation_pages<T: serde::de::DeserializeOwned>(
+    state: &AppState,
+    token: &str,
+    url: &str,
+) -> AppResult<Vec<T>> {
+    let mut items = Vec::new();
     for page in 1u32.. {
-        let res = auth_request(state, token, reqwest::Method::GET, &url)
+        let res = auth_request(state, token, reqwest::Method::GET, url)
             .query(&[("per_page", 100), ("page", page)])
             .send()
             .await?;
@@ -591,13 +599,13 @@ pub async fn list_reviews(
         let has_more = res.headers().get(reqwest::header::LINK)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|link| link.contains("rel=\"next\""));
-        let batch: Vec<Review> = res.json().await?;
-        reviews.extend(batch);
+        let batch: Vec<T> = res.json().await?;
+        items.extend(batch);
         if !has_more {
             break;
         }
     }
-    Ok(reviews)
+    Ok(items)
 }
 
 pub async fn list_review_comments(
@@ -608,12 +616,7 @@ pub async fn list_review_comments(
     number: u64,
 ) -> AppResult<Vec<ReviewThread>> {
     let url = format!("{API}/repos/{owner}/{repo}/pulls/{number}/comments");
-    let res = auth_request(state, token, reqwest::Method::GET, &url)
-        .query(&[("per_page", "100")])
-        .send()
-        .await?;
-    let res = check(res).await?;
-    Ok(res.json().await?)
+    list_conversation_pages(state, token, &url).await
 }
 
 pub async fn list_issue_comments(
@@ -624,12 +627,7 @@ pub async fn list_issue_comments(
     number: u64,
 ) -> AppResult<Value> {
     let url = format!("{API}/repos/{owner}/{repo}/issues/{number}/comments");
-    let res = auth_request(state, token, reqwest::Method::GET, &url)
-        .query(&[("per_page", "100")])
-        .send()
-        .await?;
-    let res = check(res).await?;
-    Ok(res.json().await?)
+    Ok(Value::Array(list_conversation_pages(state, token, &url).await?))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

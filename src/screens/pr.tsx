@@ -1955,6 +1955,11 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
       }}
       className="pr-v2 screen-enter flex h-full min-h-0 flex-col gap-0 bg-page"
     >
+      {!branch && pr.discussionIncomplete ? (
+        <div role="status" className="shrink-0 border-b border-line px-4 py-1 text-[12px] text-ink-2">
+          Some comments or thread details haven’t been saved yet. Reconnect to load the full discussion.
+        </div>
+      ) : null}
       <TabsList
         variant="underline"
         className="pr-tabs w-full shrink-0 justify-start"

@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod auth;
 pub mod comments;
 pub mod conflict_resolution;
+mod discussion_cache;
 pub mod environments;
 pub mod git;
 pub mod monorepo;
