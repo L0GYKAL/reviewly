@@ -76,6 +76,31 @@ pub(super) fn cache_path(
     ))
 }
 
+fn is_oid(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(super) fn blob_path(diff: &Path, sha: &str) -> Option<PathBuf> {
+    is_oid(sha).then(|| diff.with_extension("files").join(sha))
+}
+
+fn include_missing_patches(path: &Path, mut diff: ReviewDiff) -> ReviewDiff {
+    let base = &diff.pull.base.sha;
+    let head = &diff.pull.head.sha;
+    if is_oid(base) && is_oid(head) {
+        for file in &mut diff.files {
+            if file.patch.is_some() {
+                continue;
+            }
+            if let Some(blob) = file.sha.as_deref().filter(|sha| is_oid(sha)) {
+                let key = format!("{base}-{head}-{blob}");
+                file.patch = fs::read_to_string(path.with_extension("patches").join(key)).ok();
+            }
+        }
+    }
+    diff
+}
+
 #[derive(Serialize)]
 pub struct CachedReview {
     #[serde(flatten)]
@@ -97,7 +122,7 @@ pub async fn gh_cached_review_diff(
     tokio::task::spawn_blocking(move || match fs::read(&path) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(diff) => Ok(Some(CachedReview {
-                diff,
+                diff: include_missing_patches(&path, diff),
                 conversation: super::discussion_cache::read(&path),
             })),
             Err(error) => {
@@ -207,6 +232,58 @@ pub async fn gh_review_diff(
     let Ok(path) = cache_path(&app, &credentials, &owner, &repo, number) else {
         return Ok(review);
     };
+    let review = include_missing_patches(&path, review);
+    // Warm full text only for opened PRs, never the entire watched mirror.
+    // Fetch immutable objects serially and reuse this request's credential.
+    let missing: Vec<_> = review
+        .files
+        .iter()
+        .filter(|f| f.status != "removed")
+        .filter_map(|f| {
+            let sha = f.sha.as_ref()?;
+            let file = blob_path(&path, sha)?;
+            (!file.exists()).then(|| (sha.clone(), file))
+        })
+        .collect();
+    if !missing.is_empty() {
+        let generation = creds::auth_generation();
+        tauri::async_runtime::spawn(async move {
+            static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+            let Ok(_permit) = GATE.acquire().await else {
+                return;
+            };
+            let state = app.state::<AppState>();
+            for (sha, file) in missing {
+                if generation != creds::auth_generation() {
+                    break;
+                }
+                if file.exists() {
+                    continue;
+                }
+                match super::pulls::fetch_content(
+                    &state,
+                    &credentials.token,
+                    &owner,
+                    &repo,
+                    "",
+                    "",
+                    Some(&sha),
+                )
+                .await
+                {
+                    Ok(text) => {
+                        let _ = write_snapshot(&file, text.as_bytes());
+                    }
+                    Err(AppError::Http(_))
+                    | Err(AppError::Upstream {
+                        status: 401 | 403 | 429,
+                        ..
+                    }) => break,
+                    Err(_) => continue,
+                }
+            }
+        });
+    }
     let (review, result) = save_review(path, review).await?;
     if let Err(error) = result {
         tracing::warn!("could not save review for offline use: {error}");

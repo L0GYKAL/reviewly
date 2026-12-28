@@ -1,5 +1,7 @@
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::auth::device::{self, DeviceStart};
 use crate::clients::github;
@@ -48,8 +50,51 @@ impl AuthStatus {
     }
 }
 
+// An offline launch still needs the verified account name to restore the
+// right tabs. Store only the login, scoped to the exact host and credential.
+fn login_path(directory: &Path, host: &str, token: &str) -> PathBuf {
+    let mut hash = Sha256::new();
+    for part in [host.to_ascii_lowercase().as_str(), token] {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    directory
+        .join("viewers")
+        .join(format!("{:x}.login", hash.finalize()))
+}
+
+fn remember_login(app: &AppHandle, host: &str, token: &str, viewer: &github::Viewer) {
+    if let Ok(directory) = app.path().app_cache_dir() {
+        let path = login_path(&directory, host, token);
+        if std::fs::read_to_string(&path).ok().as_ref() != Some(&viewer.login) {
+            if let Err(error) = super::review_cache::write_snapshot(&path, viewer.login.as_bytes())
+            {
+                tracing::warn!("could not cache offline viewer: {error}");
+            }
+        }
+    }
+}
+
+fn offline_viewer(directory: &Path, host: &str, token: &str) -> Option<github::Viewer> {
+    let login = std::fs::read_to_string(login_path(directory, host, token)).ok()?;
+    if login.is_empty()
+        || !login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    Some(github::Viewer {
+        html_url: format!("https://{host}/{login}"),
+        avatar_url: String::new(),
+        name: None,
+        login,
+    })
+}
+
 #[tauri::command]
 pub async fn auth_status(
+    app: AppHandle,
     state: State<'_, AppState>,
     network_available: Option<bool>,
 ) -> AppResult<AuthStatus> {
@@ -61,18 +106,30 @@ pub async fn auth_status(
     };
     let instance = GitHubInstance::from_host(&credentials.host)?;
     state.set_github(instance.clone());
+    let cached_viewer = || {
+        offline_viewer(
+            &app.path().app_cache_dir().ok()?,
+            &credentials.host,
+            &credentials.token,
+        )
+    };
     if !network_available {
         return Ok(AuthStatus {
             signed_in: true,
             offline: true,
-            viewer: None,
+            viewer: cached_viewer(),
             host: instance.host,
         });
     }
-    let status = AuthStatus::from_probe(
+    let mut status = AuthStatus::from_probe(
         instance.host,
         github::viewer(&state, &credentials.token).await,
     );
+    if let Some(viewer) = &status.viewer {
+        remember_login(&app, &credentials.host, &credentials.token, viewer);
+    } else if status.signed_in && status.offline {
+        status.viewer = cached_viewer();
+    }
     if !status.signed_in
         && creds::load_credentials()?.is_some_and(|current| {
             current.host == credentials.host && current.token == credentials.token
@@ -99,6 +156,7 @@ pub async fn auth_device_poll(
     let token = device::poll(&state, &device_code, interval, 900).await?;
     creds::save_token("github.com", &token)?;
     let viewer = github::viewer(&state, &token).await?;
+    remember_login(&app, "github.com", &token, &viewer);
     let _ = app.emit("auth:ready", &viewer);
     Ok(viewer)
 }
@@ -159,6 +217,7 @@ pub async fn auth_use_gh_cli(
     state.set_github(instance.clone());
     let viewer = github::viewer(&state, &token).await?;
     creds::save_token(&instance.host, &token)?;
+    remember_login(&app, &instance.host, &token, &viewer);
     let _ = app.emit("auth:ready", &viewer);
     Ok(viewer)
 }
@@ -180,6 +239,7 @@ pub async fn auth_use_token(
     state.set_github(instance.clone());
     let viewer = github::viewer(&state, token).await?;
     creds::save_token(&instance.host, token)?;
+    remember_login(&app, &instance.host, token, &viewer);
     let _ = app.emit("auth:ready", &viewer);
     Ok(viewer)
 }
@@ -187,6 +247,23 @@ pub async fn auth_use_token(
 #[cfg(test)]
 mod auth_status_tests {
     use super::*;
+
+    #[test]
+    fn offline_login_is_scoped_to_the_verified_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = login_path(dir.path(), "github.com", "first");
+        crate::commands::review_cache::write_snapshot(&path, b"reader").unwrap();
+        assert_eq!(
+            offline_viewer(dir.path(), "github.com", "first")
+                .unwrap()
+                .login,
+            "reader"
+        );
+        assert!(offline_viewer(dir.path(), "github.com", "second").is_none());
+        assert!(offline_viewer(dir.path(), "enterprise.example", "first").is_none());
+        std::fs::write(path, b"bad/login").unwrap();
+        assert!(offline_viewer(dir.path(), "github.com", "first").is_none());
+    }
 
     #[test]
     fn temporary_failures_preserve_the_saved_session() {

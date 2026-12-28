@@ -292,29 +292,47 @@ pub async fn gh_rerun_check(
 /// Powers the diff viewer's "expand context" (full-file lines between hunks).
 #[tauri::command]
 pub async fn gh_get_file_content(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     owner: String,
     repo: String,
     path: String,
     r#ref: String,
     blob: Option<String>,
+    number: Option<u64>,
+) -> AppResult<String> {
+    let credentials = creds::load_credentials()?.ok_or(AppError::NotSignedIn)?;
+    let cached = number.zip(blob.as_deref()).and_then(|(n, sha)| {
+        let diff = super::review_cache::cache_path(&app, &credentials, &owner, &repo, n).ok()?;
+        super::review_cache::blob_path(&diff, sha)
+    });
+    if let Some(text) = cached.as_ref().and_then(|file| std::fs::read_to_string(file).ok()) {
+        return Ok(text);
+    }
+    let text = fetch_content(&state, &credentials.token, &owner, &repo, &path, &r#ref, blob.as_deref()).await?;
+    if let Some(file) = cached {
+        let _ = super::review_cache::write_snapshot(&file, text.as_bytes());
+    }
+    Ok(text)
+}
+
+pub(super) async fn fetch_content(
+    state: &AppState, token: &str, owner: &str, repo: &str, path: &str, revision: &str, blob: Option<&str>,
 ) -> AppResult<String> {
     use base64::Engine;
-
-    let token = creds::require_token()?;
     let repo_url = format!("{}/repos/{owner}/{repo}", state.github().api_url);
     // A pull's file list identifies the exact post-image, even during a
     // refresh where the pull metadata and files may arrive separately.
-    let request = if let Some(sha) = &blob {
+    let request = if let Some(sha) = blob {
         if sha.len() != 40 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(AppError::Other("Invalid file object ID".into()));
         }
         let url = format!("{repo_url}/git/blobs/{sha}");
-        github::auth_request(&state, &token, reqwest::Method::GET, &url)
+        github::auth_request(state, token, reqwest::Method::GET, &url)
     } else {
         let url = format!("{repo_url}/contents/{path}");
-        github::auth_request(&state, &token, reqwest::Method::GET, &url)
-            .query(&[("ref", r#ref.as_str())])
+        github::auth_request(state, token, reqwest::Method::GET, &url)
+            .query(&[("ref", revision)])
     };
     let res = request
         .header("Accept", "application/vnd.github+json")
@@ -322,13 +340,13 @@ pub async fn gh_get_file_content(
         .await?;
     let res = crate::clients::check(res).await?;
     let v: serde_json::Value = res.json().await?;
-    if blob.is_some() && v["sha"].as_str() != blob.as_deref() {
+    if blob.is_some() && v["sha"].as_str() != blob {
         return Err(AppError::Other("Unexpected file version".into()));
     }
     let encoded = v
         .get("content")
         .and_then(|c| c.as_str())
-        .unwrap_or("")
+        .ok_or_else(|| AppError::Other("Missing file contents".into()))?
         .replace('\n', "");
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded.as_bytes())

@@ -1,19 +1,35 @@
 import { useAgentTabs } from "./use-agent-tabs";
 import { useNavigate } from "@tanstack/react-router";
-import { GitBranch, GitPullRequest, Plus, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronRight, Layers, GitBranch, GitPullRequest, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { chord, useKeyScope } from "@/app/keys";
 import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover";
 import { useAuth } from "@/effect/services/Auth";
 import { usePrefs } from "@/effect/services/Prefs";
-import { persistedStore } from "@/effect/store";
+import { persistedStore, useStore } from "@/effect/store";
 import { APP_STORE } from "@/lib/edition";
 import {
   rememberReviewTab, reopenReview, resumeReviewSession, reviewAccount,
   type ReviewSession, type ReviewTab, reviewTabFromHref,
 } from "@/lib/review-tabs";
+import { hasBackend } from "@/effect/Tauri";
+import { readRepoPrs } from "@/lib/prs-db";
+import { groupReviewTabs, tabRepositories, type StackMember } from "@/lib/review-tab-stacks";
 import { cn } from "@/lib/utils";
+
+const foldedStacks = persistedStore<readonly string[]>("reviewly.folded-stacks", [], (raw) =>
+  Array.isArray(raw) ? raw.filter((id) => typeof id === "string") : [],
+);
+
+async function stackMembers(repo: string): Promise<StackMember[]> {
+  const pulls = await readRepoPrs(repo);
+  return pulls.flatMap((pull) => pull.stack ? [{
+    key: `/pr/${repo.toLowerCase()}/${pull.number}`,
+    repo, stack: pull.stack.number, position: pull.stack.position,
+  }] : []);
+}
 
 const savedTabs = persistedStore<ReviewSession | null>("reviewly.open-reviews", null, (raw) => {
   if (typeof raw !== "object" || raw === null || !("account" in raw) ||
@@ -60,7 +76,22 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
     }
   }, [account, pendingAccount, restore, session]);
 
-  const tabs = session?.account === account ? session?.tabs ?? [] : [];
+  const open = session?.account === account ? session?.tabs ?? [] : [];
+  const watched = usePrefs((prefs) => prefs.watchedRepos);
+  const repos = useMemo(() => tabRepositories(open, watched), [open, watched]);
+  const folded = useStore(foldedStacks);
+  // The PR mirror already persists native stack membership. Its sync pass
+  // invalidates ["prs"], so the strip never needs to poll GitHub itself.
+  const { data: members } = useQuery({
+    queryKey: ["prs", "tab-stacks", account, repos],
+    queryFn: async () => (await Promise.all(repos.map(stackMembers))).flat(),
+    enabled: !!account && account !== pendingAccount && repos.length > 0 && hasBackend(),
+    networkMode: "always",
+    staleTime: Infinity,
+    retry: false,
+  });
+  const groups = useMemo(() => groupReviewTabs(open, members ?? []), [open, members]);
+  const tabs = useMemo(() => groups.flatMap((group) => group.tabs), [groups]);
   const select = (tab: ReviewTab, replace = false) => {
     onSelect();
     void navigate({ href: tab.href, replace });
@@ -110,36 +141,59 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
   return (
     <nav aria-label="Open reviews" className="flex h-8 shrink-0 items-center gap-1 border-b border-hair bg-desk px-2">
       <div className="flex min-w-0 items-center gap-1 overflow-x-auto scrollbar-thin">
-        {tabs.map((tab, index) => {
-          const selected = active?.key === tab.key;
-          const Icon = tab.localId ? GitBranch : GitPullRequest;
+        {groups.map((group) => {
+          const stack = group.tabs.length > 1;
+          const id = JSON.stringify([account, group.id]);
+          const collapsed = stack && folded.includes(id);
+          const current = group.tabs.find((tab) => tab.key === active?.key);
           return (
-            <div key={tab.key} className={cn(
-              "group flex h-7 min-w-24 max-w-72 shrink-0 items-center rounded-md border border-transparent hover:bg-raise",
-              selected && "border-edge bg-raise",
-            )}>
-              <button
-                type="button"
-                aria-current={selected ? "page" : undefined}
-                title={tab.title}
-                className={cn(
-                  "flex min-w-0 flex-1 items-center gap-1.5 px-2 text-left text-[12px] text-ink-2",
-                  selected && "text-ink",
-                )}
-                onClick={() => select(tab)}
-              >
-                <Icon className="size-3.5 shrink-0 text-ink-3" aria-hidden="true" />
-                <span className="truncate">{tab.label}</span>
-              </button>
-              <button
-                type="button"
-                aria-label={`Close review ${tab.label}`}
-                title="Close review"
-                className="mr-1 grid size-5 shrink-0 place-items-center rounded text-ink-3 hover:bg-sink hover:text-ink"
-                onClick={() => close(tab, index)}
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
+            <div key={group.id} className={cn("flex shrink-0 items-center gap-1", stack && "rounded-md bg-sink px-1")}>
+              {stack ? (
+                <button type="button" aria-expanded={!collapsed}
+                  title={`${collapsed ? "Expand" : "Collapse"} stack ${group.id}`}
+                  className={cn("flex h-7 items-center gap-1 rounded px-1 text-[12px] text-ink-2 hover:bg-raise", current && "text-ink")}
+                  onClick={() => foldedStacks.update((previous) => collapsed
+                    ? previous.filter((item) => item !== id) : [...previous, id])}
+                >
+                  <ChevronRight className={cn("size-3.5", !collapsed && "rotate-90")} aria-hidden />
+                  <Layers className="size-3.5" aria-hidden />
+                  {group.label} · {group.tabs.length}
+                  {collapsed && current ? ` · ${current.label.split(" ").at(-1)}` : null}
+                </button>
+              ) : null}
+              {!collapsed && group.tabs.map((tab) => {
+                const selected = active?.key === tab.key;
+                const Icon = tab.localId ? GitBranch : GitPullRequest;
+                return (
+                  <div key={tab.key} className={cn(
+                    "group flex h-7 min-w-20 max-w-72 shrink-0 items-center rounded-md border border-transparent hover:bg-raise",
+                    selected && "border-edge bg-raise",
+                  )}>
+                    <button
+                      type="button"
+                      aria-current={selected ? "page" : undefined}
+                      title={tab.title}
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center gap-1.5 px-2 text-left text-[12px] text-ink-2",
+                        selected && "text-ink",
+                      )}
+                      onClick={() => select(tab)}
+                    >
+                      <Icon className="size-3.5 shrink-0 text-ink-3" aria-hidden="true" />
+                      <span className="truncate">{stack ? tab.label.split(" ").at(-1) : tab.label}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Close review ${tab.label}`}
+                      title="Close review"
+                      className="mr-1 grid size-5 shrink-0 place-items-center rounded text-ink-3 hover:bg-sink hover:text-ink"
+                      onClick={() => close(tab, tabs.indexOf(tab))}
+                    >
+                      <X className="size-3" aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           );
         })}

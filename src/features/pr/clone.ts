@@ -23,7 +23,7 @@ export function useLocalCloneLookup(owner: string, repo: string, enabled = true)
         ),
       { concurrency: 4 },
     ),
-    { staleTime: 5 * 60_000, enabled: enabled && repos.length > 0 },
+    { networkMode: "always", staleTime: 5 * 60_000, enabled: enabled && repos.length > 0 },
   );
   return {
     path: enabled ? q.data?.find((r) => r.remote && matches(r.remote, owner, repo))?.path ?? null : null,

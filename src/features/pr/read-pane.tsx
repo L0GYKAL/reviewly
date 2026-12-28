@@ -1,3 +1,4 @@
+import { checkChunks, observeReviewRect, watchViewport } from "./viewport-recovery";
 import { limits, useReviewMode } from "@/lib/review-activity";
 import { Button } from "@/components/ui/button";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
@@ -376,7 +377,9 @@ export function ReadPane({
     },
     getItemKey: getFileKey,
     // Use the live layout height even if a queued observer entry predates a click.
-    measureElement: (row) => row.offsetHeight,
+    observeElementRect: observeReviewRect,
+    measureElement: (row, _, instance) =>
+      row.offsetHeight || instance.options.estimateSize(Number(row.dataset.index)),
     overscan: limits[mode].overscan,
     scrollMargin: listOffset,
     rangeExtractor: (range) =>
@@ -466,13 +469,18 @@ export function ReadPane({
       paintFileHeaders(root, list);
     };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(root);
-    observer.observe(list);
-    if (headerRef.current) observer.observe(headerRef.current);
-    if (list.parentElement) observer.observe(list.parentElement);
-    return () => observer.disconnect();
-  }, [scrollRef, view, files.length]);
+    const stop = watchViewport(root, () => {
+      checkChunks(root);
+      syncFileHeights(list, virtualizer.getVirtualItems(), virtualizer.resizeItem);
+      measure();
+    });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(root);
+    observer?.observe(list);
+    if (headerRef.current) observer?.observe(headerRef.current);
+    if (list.parentElement) observer?.observe(list.parentElement);
+    return () => { stop(); observer?.disconnect(); };
+  }, [scrollRef, view, files.length, virtualizer]);
   useLayoutEffect(() => {
     const root = scrollRef.current;
     if (!root || !reviewReady || restoredKey.current === viewportKey) return;
@@ -1281,13 +1289,14 @@ const FileSection = memo(function FileSection({
   const rawUrl = githubWebUrl(`${repo}/raw/${ctx.headSha}/${encodedPath}`);
   const [wantFull, setWantFull] = useState(false);
   const [seed, setSeed] = useState<string | null>(null);
-  const blob = canPreviewMarkdown(f) && f.sha && /^[0-9a-f]{40}$/i.test(f.sha) ? f.sha : undefined;
+  const blob = !deleted && f.sha && /^[0-9a-f]{40}$/i.test(f.sha) ? f.sha : undefined;
+  const remoteFile = Effect.flatMap(GitHub, (g) =>
+    g.fileContent(ctx.prRef.owner, ctx.prRef.repo, f.filename, ctx.headSha, blob, ctx.prRef.number));
+  const localFile = Effect.flatMap(Git, (g) => g.branchReviewFile(ctx.clone ?? "", ctx.headSha, f.filename));
   const full = useEffectQuery(
-    ["file-content", ctx.localBranch && ctx.clone ? ctx.clone : `${ctx.prRef.owner}/${ctx.prRef.repo}`, ctx.headSha, f.filename, blob],
-    ctx.localBranch && ctx.clone
-      ? Effect.flatMap(Git, (g) => g.branchReviewFile(ctx.clone ?? "", ctx.headSha, f.filename))
-      : Effect.flatMap(GitHub, (g) => g.fileContent(ctx.prRef.owner, ctx.prRef.repo, f.filename, ctx.headSha, blob)),
-    { enabled: wantFull || showMarkdown, staleTime: Number.POSITIVE_INFINITY, retry: false },
+    ["file-content", repo, ctx.headSha, f.filename, blob, ctx.clone],
+    ctx.clone ? (ctx.localBranch ? localFile : localFile.pipe(Effect.catch(() => remoteFile))) : remoteFile,
+    { enabled: wantFull || showMarkdown, networkMode: "always", staleTime: Infinity, retry: false },
   );
   const fullText = !wantFull ? undefined : full.isError ? null : full.data;
   const ts = ctx.threadsByPath.get(f.filename) ?? [];
@@ -1519,6 +1528,7 @@ const FileSection = memo(function FileSection({
           onNeedFullText={deleted ? undefined : () => {
             if (!f.patch) anchorHeader();
             setWantFull(true);
+            if (full.isError) void full.refetch();
           }}
           aside={
             ctx.clone

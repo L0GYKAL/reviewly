@@ -1,3 +1,4 @@
+import { observeChunk } from "./viewport-recovery";
 import { UnfoldVertical } from "lucide-react";
 import { type CSSProperties, Fragment, memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -215,7 +216,7 @@ export function Diff({
         {onNeedFullText ? (
           <button
             type="button"
-            disabled={fullText === null || wantWhole}
+            disabled={wantWhole && fullText !== null}
             onClick={() => {
               setWantWhole(true);
               onNeedFullText();
@@ -223,7 +224,7 @@ export function Diff({
             className="h-6 rounded-md border border-edge px-2 text-ink-2 hover:bg-raise hover:text-ink disabled:opacity-50"
           >
             {fullText === null
-              ? "It isn’t readable at this commit"
+              ? "Retry loading the whole file"
               : wantWhole
                 ? "Loading the file…"
                 : "Show the whole file"}
@@ -293,7 +294,7 @@ export function Diff({
       control = requested > 0 && !fileLines ? (
         <tr data-context-control className="bg-sink">
           <td colSpan={cols} className="px-3 py-0.5 text-[11.5px] text-ink-3">
-            {fullText === null ? "The file isn’t available at this commit." : "Loading the file…"}
+            {fullText === null ? <button type="button" className="underline" onClick={onNeedFullText}>Retry loading unchanged lines</button> : "Loading the file…"}
           </td>
         </tr>
       ) : <GapRow cols={cols} size={batch} remaining={remaining} onExpand={() => expand(gap, batch)} />;
@@ -394,34 +395,6 @@ export function Diff({
 
 const DIFF_CHUNK_SIZE = 72;
 
-const chunkObservers = new WeakMap<Element, {
-  observer: IntersectionObserver;
-  listeners: Map<Element, (visible: boolean) => void>;
-}>();
-
-function observeChunk(root: Element, chunk: Element, onChange: (visible: boolean) => void) {
-  let entry = chunkObservers.get(root);
-  if (!entry) {
-    const listeners = new Map<Element, (visible: boolean) => void>();
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) listeners.get(entry.target)?.(entry.isIntersecting);
-    }, { root, rootMargin: "420px 0px" });
-    entry = { observer, listeners };
-    chunkObservers.set(root, entry);
-  }
-  const { observer, listeners } = entry;
-  listeners.set(chunk, onChange);
-  observer.observe(chunk);
-  return () => {
-    observer.unobserve(chunk);
-    listeners.delete(chunk);
-    if (!listeners.size) {
-      observer.disconnect();
-      chunkObservers.delete(root);
-    }
-  };
-}
-
 /** Keep the measured height when the code rows leave the review viewport. */
 function DiffChunk({ count, cols, lineHeight, scrollRef, pinned, children }: {
   lineHeight: number;
@@ -437,7 +410,7 @@ function DiffChunk({ count, cols, lineHeight, scrollRef, pinned, children }: {
   const show = visible || pinned;
   useLayoutEffect(() => {
     const node = body.current;
-    const root = scrollRef?.current;
+    const root = scrollRef?.current ?? node?.closest("[data-review-scroll]");
     if (!node || !root) return;
     return observeChunk(root, node, setVisible);
   }, [scrollRef]);
@@ -445,8 +418,11 @@ function DiffChunk({ count, cols, lineHeight, scrollRef, pinned, children }: {
     const node = body.current;
     if (!show || !node) return;
     // The placeholder needs layout pixels. A zoomed client rect would apply the scale twice.
-    const measure = () => { height.current = { lineHeight, pixels: node.offsetHeight }; };
+    const measure = () => {
+      if (node.offsetHeight > 0) height.current = { lineHeight, pixels: node.offsetHeight };
+    };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
