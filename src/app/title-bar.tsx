@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, CloudOff, Download, LoaderCircle, Maximize, Palette, PanelLeft, Settings2 } from "lucide-react";
 import { type MouseEvent, useEffect, useState } from "react";
@@ -31,6 +32,10 @@ async function toggleFullscreen() {
   if (fullscreenTogglePending) return;
   fullscreenTogglePending = true;
   try {
+    if (/Linux/.test(navigator.platform)) {
+      await invoke("toggle_linux_fullscreen");
+      return;
+    }
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     const appWindow = getCurrentWindow();
     await appWindow.setFullscreen(!(await appWindow.isFullscreen()));
@@ -69,7 +74,8 @@ export function TitleBar({
   useEffect(() => {
     if (!native) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "F11" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      if ((event.key !== "F11" && event.code !== "F11") ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
         return;
       }
       event.preventDefault();

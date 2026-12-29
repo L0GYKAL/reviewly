@@ -4,6 +4,8 @@ mod clients;
 mod commands;
 mod creds;
 mod error;
+#[cfg(target_os = "linux")]
+mod fullscreen;
 mod github_instance;
 mod state;
 mod tray;
@@ -302,6 +304,13 @@ pub fn run() {
         .setup(|app| {
             app.manage(AppState::new());
 
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = fullscreen::install(window) {
+                    tracing::warn!("Could not register native F11 shortcut: {error}");
+                }
+            }
+
             #[cfg(target_os = "windows")]
             {
                 use window_vibrancy::apply_mica;
@@ -333,6 +342,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "linux")]
             copy_linux_selection,
+            #[cfg(target_os = "linux")]
+            fullscreen::toggle_linux_fullscreen,
             available_memory_mib,
             agent::agent_ready,
             // auth
