@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import type { SearchPin } from "./virtual-diff";
 import { cn } from "@/lib/utils";
 
 export interface MapMark {
@@ -27,6 +28,7 @@ export function Minimap({
   paths,
   viewed,
   marks,
+  search,
   blocks: virtualBlocks,
   positionOf,
 }: {
@@ -34,6 +36,7 @@ export function Minimap({
   paths: ReadonlyArray<string>;
   viewed: ReadonlySet<string>;
   marks: ReadonlyArray<MapMark>;
+  search?: { pins: SearchPin[]; current: number };
   blocks?: ReadonlyArray<Pick<Block, "path" | "top" | "height">>;
   positionOf?: (path: string, side: "L" | "R", line: number) => number | null;
 }) {
@@ -88,9 +91,10 @@ export function Minimap({
       clearTimeout(late);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [scrollRef, pathKey, viewed, marks]);
+  }, [scrollRef, pathKey, viewed, marks, search]);
 
-  if (!geo || geo.total <= geo.view.height * 1.5) return null;
+  if (!geo || !geo.total || (!search?.pins.length && geo.total <= geo.view.height * 1.5)) return null;
+  const byPath = new Map(geo.blocks.map((block) => [block.path, block]));
   const pct = (y: number) => `${(y / geo.total) * 100}%`;
   const jump = (e: React.MouseEvent<HTMLDivElement>) => {
     const root = scrollRef.current;
@@ -130,6 +134,20 @@ export function Minimap({
         className="absolute right-0 left-0 rounded-[2px] bg-ink/10"
         style={{ top: pct(geo.view.top), height: pct(geo.view.height) }}
       />
+      {search?.pins.map((pin, index) => {
+        const block = byPath.get(pin.path);
+        if (!block) return null;
+        const top = block.top + block.height * pin.fraction;
+        return (
+          <div
+            key={index}
+            data-search-pin={pin.count}
+            title={pin.hit ? `${pin.path}:${pin.hit.line}` : `${pin.path} · ${pin.count} matching lines`}
+            className={cn("absolute inset-x-0", index === search.current ? "z-10 h-1 bg-sky-400" : "h-0.5 bg-amber-400")}
+            style={{ top: pct(top) }}
+          />
+        );
+      })}
     </div>
   );
 }

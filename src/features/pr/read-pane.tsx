@@ -57,7 +57,7 @@ import {
 } from "./thread";
 import { useCodeMetrics } from "./use-code-metrics";
 import {
-  type DiffHit,
+  type SearchPin,
   estimateFileHeight,
   hunkStarts,
   lineFraction,
@@ -792,8 +792,14 @@ export function ReadPane({
   }, [autoMarkViewedOnScroll, composing?.path, fileView, files, isFileOpen,
       scrollRef, setFileOpen, viewed, virtualizer]);
 
+  const [search, setSearch] = useState<{ pins: SearchPin[]; current: number }>();
+  const onPins = useCallback((pins: SearchPin[], current: number) => setSearch({ pins, current }), []);
+  const isOpen = useCallback((path: string) => {
+    const index = fileIndex.get(path);
+    return index != null && isFileOpen(index);
+  }, [fileIndex, isFileOpen]);
   const jumpToHit = useCallback(
-    (hit: DiffHit) => reveal(hit.path, hit.side, hit.line, "center"),
+    ({ path, hit }: SearchPin) => reveal(path, hit?.side, hit?.line, "center"),
     [reveal],
   );
   const mapBlocks = fileGeometry.map((item, index) => ({
@@ -804,7 +810,7 @@ export function ReadPane({
   return (
     <TabsPanel value={view} keepMounted className="relative flex h-full min-w-0 flex-1 flex-col">
       {(view === "files" || view === "guided") && findOpen ? (
-        <FindBar scrollRef={scrollRef} files={searchableFiles} onJump={jumpToHit} onClose={onFindClose} />
+        <FindBar scrollRef={scrollRef} files={searchableFiles} isOpen={isOpen} onPins={onPins} onJump={jumpToHit} onClose={onFindClose} />
       ) : null}
       <Definitions clone={clone} root={scrollRef} onOpenFile={onOpenFile} />
       {view === "guided" && tourOn ? (
@@ -827,6 +833,7 @@ export function ReadPane({
           paths={files.map((f) => f.filename)}
           viewed={viewed}
           marks={marks}
+          search={findOpen ? search : undefined}
           blocks={mapBlocks}
           positionOf={positionOf}
         />

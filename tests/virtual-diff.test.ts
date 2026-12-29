@@ -5,6 +5,8 @@ import {
   estimateFileHeight,
   fileReadingPercent,
   findDiffHits,
+  findLinePins,
+  searchPins,
   hunkStarts,
   LARGE_DIFF_LINES,
   lineFraction,
@@ -32,6 +34,18 @@ describe("virtual diff model", () => {
     expect(findDiffHits(changed, "find me")).toEqual([
       { path: "src/example.ts", side: "R", line: 12 },
     ]);
+  });
+
+  test("find combines folded lines and restores matching lines in patch order", () => {
+    const next = file(changed.patch!, "other.ts");
+    const matches = [...findLinePins(changed, "value"), ...findLinePins(next, "value")];
+    const pins = searchPins(matches, (path) => path === next.filename);
+    expect(pins[0]).toEqual({ path: changed.filename, fraction: 0, count: 2 });
+    expect(pins.slice(1).map((pin) => pin.hit)).toEqual(findDiffHits(next, "value"));
+    expect(pins[1].fraction).toBeLessThan(pins[2].fraction);
+    expect(searchPins(matches, () => true)).toEqual(matches);
+    expect(searchPins(matches, () => false).map((pin) => pin.count)).toEqual([2, 2]);
+    expect(searchPins(findLinePins(next, "absent"), () => false)).toEqual([]);
   });
 
   test("provides stable estimated geometry for navigation and the minimap", () => {

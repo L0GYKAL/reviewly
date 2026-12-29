@@ -1,11 +1,11 @@
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { IconButton } from "@/components/icon-button";
 import type * as S from "@/effect/schema";
 
 import { lineId } from "./diff";
-import { type DiffHit, findDiffHits } from "./virtual-diff";
+import { type SearchPin, findLinePins, searchPins } from "./virtual-diff";
 
 const fileAnchor = (path: string) => `f-${path.replace(/[^a-z0-9]+/gi, "-")}`;
 
@@ -18,16 +18,31 @@ export function FindBar({
   scrollRef,
   files,
   onJump,
+  isOpen,
+  onPins,
   onClose,
 }: {
   scrollRef: React.RefObject<HTMLDivElement>;
   files: ReadonlyArray<S.PullFile>;
-  onJump: (hit: DiffHit) => void;
+  onJump: (pin: SearchPin) => void;
+  isOpen: (path: string) => boolean;
+  onPins: (pins: SearchPin[], current: number) => void;
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
-  const [hits, setHits] = useState<DiffHit[]>([]);
-  const [i, setI] = useState(0);
+  const [matches, setMatches] = useState<SearchPin[]>([]);
+  const hits = useMemo(() => searchPins(matches, isOpen), [matches, isOpen]);
+  const [selected, setSelected] = useState<SearchPin>();
+  // Keep the same file selected when its lines merge or split during a fold.
+  const i = useMemo(() => {
+    if (!selected) return 0;
+    const exact = hits.indexOf(selected);
+    return exact >= 0 ? exact : Math.max(0, hits.findIndex((pin) => pin.path === selected.path));
+  }, [hits, selected]);
+  useEffect(() => onPins(hits, i), [onPins, hits, i]);
+  useEffect(() => () => onPins([], 0), [onPins]);
+  const latest = useRef({ onJump, isOpen });
+  latest.current = { onJump, isOpen };
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -39,19 +54,24 @@ export function FindBar({
     const t = setTimeout(() => {
       const needle = q.trim().toLowerCase();
       if (!needle) {
-        setHits([]);
+        setMatches([]);
         return;
       }
-      const found: DiffHit[] = [];
+      const found: SearchPin[] = [];
       let index = 0;
       const searchChunk = () => {
         const end = Math.min(files.length, index + 12);
-        for (; index < end; index++) found.push(...findDiffHits(files[index], needle));
+        for (; index < end; index++) {
+          for (const pin of findLinePins(files[index], needle)) found.push(pin);
+        }
         if (cancelled) return;
         if (index < files.length) setTimeout(searchChunk, 0);
         else {
-          setHits(found);
-          setI(0);
+          setMatches(found);
+          setSelected(found[0]);
+          const first = found[0];
+          if (first) latest.current.onJump(latest.current.isOpen(first.path)
+            ? first : { path: first.path, count: 1, fraction: 0 });
         }
       };
       searchChunk();
@@ -62,11 +82,6 @@ export function FindBar({
     };
   }, [q, files]);
 
-  useEffect(() => {
-    const cur = hits[i];
-    if (cur) onJump(cur);
-  }, [hits, i, onJump]);
-
   // Only visible virtual rows exist in the DOM. Decorate those and repeat as the range changes.
   useEffect(() => {
     const root = scrollRef.current;
@@ -76,7 +91,13 @@ export function FindBar({
         el.removeAttribute("data-hit");
         el.removeAttribute("data-current");
       }
-      hits.forEach((hit, hitIndex) => {
+      hits.forEach(({ path, hit }, hitIndex) => {
+        if (!hit) {
+          const header = document.getElementById(fileAnchor(path))?.querySelector("header");
+          header?.setAttribute("data-hit", "");
+          if (hitIndex === i) header?.setAttribute("data-current", "");
+          return;
+        }
         const el = document.getElementById(lineId(fileAnchor(hit.path), hit.side, hit.line));
         const row = el?.closest("tr");
         row?.setAttribute("data-hit", "");
@@ -102,7 +123,10 @@ export function FindBar({
   );
 
   const step = (d: number) => {
-    if (hits.length) setI((x) => (x + d + hits.length) % hits.length);
+    if (!hits.length) return;
+    const pin = hits[(i + d + hits.length) % hits.length];
+    setSelected(pin);
+    onJump(pin);
   };
 
   return (

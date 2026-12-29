@@ -84,15 +84,26 @@ export function lineFraction(file: S.PullFile, side: "L" | "R", line: number): n
 
 /** Search the patch model, not the DOM: virtualized files remain findable. */
 export function findDiffHits(file: S.PullFile, needle: string): DiffHit[] {
-  const hits: DiffHit[] = [];
+  return findLinePins(file, needle).map((pin) => pin.hit);
+}
+
+export function findLinePins(file: S.PullFile, needle: string) {
+  let rows = 0;
+  const hits: (SearchPin & { hit: DiffHit })[] = [];
   for (const hunk of hunksFor(file)) {
     for (const diffLine of hunk.lines) {
-      if (diffLine.kind === "hunk" || !diffLine.text.toLowerCase().includes(needle)) continue;
+      if (diffLine.kind === "hunk") continue;
+      rows++;
+      if (!diffLine.text.toLowerCase().includes(needle)) continue;
       const side = diffLine.kind === "del" ? "L" : "R";
       const line = side === "L" ? diffLine.oldLine : diffLine.newLine;
-      if (line != null) hits.push({ path: file.filename, side, line });
+      if (line != null) {
+        const hit = { path: file.filename, side, line } as const;
+        hits.push({ path: file.filename, hit, fraction: rows - 0.5, count: 1 });
+      }
     }
   }
+  for (const pin of hits) pin.fraction /= rows;
   return hits;
 }
 
@@ -102,4 +113,19 @@ export function hunkStarts(file: S.PullFile): DiffHit[] {
     side: "R",
     line: hunk.newStart,
   }));
+}
+
+export type SearchPin = { path: string; hit?: DiffHit; fraction: number; count: number };
+
+export function searchPins(matches: readonly SearchPin[], open: (path: string) => boolean) {
+  const pins: SearchPin[] = [];
+  for (const match of matches) {
+    if (open(match.path)) pins.push(match);
+    else {
+      const last = pins.at(-1);
+      if (last?.path === match.path) last.count++;
+      else pins.push({ path: match.path, fraction: 0, count: 1 });
+    }
+  }
+  return pins;
 }
