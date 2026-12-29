@@ -44,6 +44,10 @@ const savedTabs = persistedStore<ReviewSession | null>("reviewly.open-reviews", 
   hrefs: session.tabs.map((tab) => tab.href),
 }));
 
+function revealActiveTab(button: HTMLButtonElement | null) {
+  button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => void }) {
   const navigate = useNavigate();
   const auth = useAuth();
@@ -92,31 +96,24 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
   });
   const groups = useMemo(() => groupReviewTabs(open, members ?? []), [open, members]);
   const tabs = useMemo(() => groups.flatMap((group) => group.tabs), [groups]);
-  // Wait for the local stack mirror when opening a new repo. Once revealed,
-  // a manual fold must survive metadata refreshes and unrelated tab closures.
+  // Restoring the current review preserves its fold. Only moving to another
+  // review requests an expansion, even when stack metadata arrives later.
   const activeKey = active?.key;
-  const revealed = useRef<string>();
-  const selectedTab = useRef<HTMLButtonElement>(null);
+  const lastReview = useRef(restore ? activeKey : undefined);
+  const pendingExpansion = useRef(false);
   useLayoutEffect(() => {
-    if (!activeKey || !account || account === pendingAccount) {
-      revealed.current = undefined;
-      return;
+    if (!activeKey || !account || account === pendingAccount) return;
+    if (lastReview.current !== activeKey) {
+      lastReview.current = activeKey;
+      pendingExpansion.current = true;
     }
-    const focus = JSON.stringify([account, activeKey]);
-    if (revealed.current === focus) return;
+    if (!pendingExpansion.current) return;
     const group = groups.find((item) => item.tabs.some((tab) => tab.key === activeKey));
-    if (!group || group.tabs.length < 2) {
-      revealed.current = undefined;
-      return;
-    }
+    if (!group || group.tabs.length < 2) return;
+    pendingExpansion.current = false;
     const id = JSON.stringify([account, group.id]);
-    if (folded.includes(id)) {
-      foldedStacks.update((previous) => previous.filter((item) => item !== id));
-      return;
-    }
-    revealed.current = focus;
-    selectedTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [account, pendingAccount, activeKey, groups, folded]);
+    foldedStacks.update((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : previous);
+  }, [account, pendingAccount, activeKey, groups]);
 
   const select = (tab: ReviewTab, replace = false) => {
     onSelect();
@@ -176,15 +173,22 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
             <div key={group.id} className={cn("flex shrink-0 items-center gap-1", stack && "rounded-md bg-sink px-1")}>
               {stack ? (
                 <button type="button" aria-expanded={!collapsed}
+                  ref={collapsed && current ? revealActiveTab : undefined}
+                  aria-current={collapsed && current ? "page" : undefined}
                   title={`${collapsed ? "Expand" : "Collapse"} stack ${group.id}`}
-                  className={cn("flex h-7 items-center gap-1 rounded px-1 text-[12px] text-ink-2 hover:bg-raise", current && "text-ink")}
+                  className={cn("flex h-7 items-center gap-1 rounded px-1 text-[12px] text-ink-2 hover:bg-raise", current && "text-ink", collapsed && current && "bg-raise ring-1 ring-inset ring-ink-3")}
                   onClick={() => foldedStacks.update((previous) => collapsed
                     ? previous.filter((item) => item !== id) : [...previous, id])}
                 >
                   <ChevronRight className={cn("size-3.5", !collapsed && "rotate-90")} aria-hidden />
                   <Layers className="size-3.5" aria-hidden />
                   {group.label} · {group.tabs.length}
-                  {collapsed && current ? ` · ${current.label.split(" ").at(-1)}` : null}
+                  {collapsed && current ? (
+                    <span className="ml-1 inline-flex items-center gap-1 rounded bg-ink px-1.5 py-0.5 text-[11px] font-medium text-page">
+                      <GitPullRequest className="size-3" aria-hidden />
+                      Active {current.label.split(" ").at(-1)}
+                    </span>
+                  ) : null}
                 </button>
               ) : null}
               {!collapsed && group.tabs.map((tab) => {
@@ -197,7 +201,7 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
                   )}>
                     <button
                       type="button"
-                      ref={selected ? selectedTab : undefined}
+                      ref={selected ? revealActiveTab : undefined}
                       aria-current={selected ? "page" : undefined}
                       title={tab.title}
                       className={cn(
