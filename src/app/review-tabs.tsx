@@ -2,7 +2,7 @@ import { useAgentTabs } from "./use-agent-tabs";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Layers, GitBranch, GitPullRequest, Plus, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { chord, useKeyScope } from "@/app/keys";
 import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover";
@@ -92,6 +92,32 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
   });
   const groups = useMemo(() => groupReviewTabs(open, members ?? []), [open, members]);
   const tabs = useMemo(() => groups.flatMap((group) => group.tabs), [groups]);
+  // Wait for the local stack mirror when opening a new repo. Once revealed,
+  // a manual fold must survive metadata refreshes and unrelated tab closures.
+  const activeKey = active?.key;
+  const revealed = useRef<string>();
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!activeKey || !account || account === pendingAccount) {
+      revealed.current = undefined;
+      return;
+    }
+    const focus = JSON.stringify([account, activeKey]);
+    if (revealed.current === focus) return;
+    const group = groups.find((item) => item.tabs.some((tab) => tab.key === activeKey));
+    if (!group || group.tabs.length < 2) {
+      revealed.current = undefined;
+      return;
+    }
+    const id = JSON.stringify([account, group.id]);
+    if (folded.includes(id)) {
+      foldedStacks.update((previous) => previous.filter((item) => item !== id));
+      return;
+    }
+    revealed.current = focus;
+    selectedTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [account, pendingAccount, activeKey, groups, folded]);
+
   const select = (tab: ReviewTab, replace = false) => {
     onSelect();
     void navigate({ href: tab.href, replace });
@@ -171,6 +197,7 @@ export function ReviewTabs({ href, onSelect }: { href: string; onSelect: () => v
                   )}>
                     <button
                       type="button"
+                      ref={selected ? selectedTab : undefined}
                       aria-current={selected ? "page" : undefined}
                       title={tab.title}
                       className={cn(
