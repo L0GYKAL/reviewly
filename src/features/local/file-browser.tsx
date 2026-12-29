@@ -333,7 +333,7 @@ export function FilePreview({
   if (!text.data) return <p className="px-3 py-2 text-[12.5px] text-ink-3">Reading…</p>;
   return (
     <div className={cn("max-h-[70vh] overflow-auto rounded-lg bg-sink scrollbar-thin")}>
-      <table className="w-full border-collapse font-mono text-[12px] leading-[20px]" translate="no">
+      <table data-source-path={rel} className="w-full border-collapse font-mono text-[12px] leading-[20px]" translate="no">
         <tbody>
           {lines.map((l, i) => (
             <tr
@@ -346,6 +346,7 @@ export function FilePreview({
               </td>
               <td
                 data-review-code
+                data-source-line={i + 1}
                 className={cn(
                   "selectable pr-3 text-ink",
                   wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",

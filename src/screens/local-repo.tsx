@@ -75,8 +75,8 @@ export function LocalRepoScreen() {
   const name = path.split("/").pop() ?? path;
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { wrapLines: wrap, copyOnSelection } = usePrefs();
-  const selectionHandlers = useCopyOnSelection(copyOnSelection);
+  const { wrapLines: wrap, copyOnSelection, copyWithSource } = usePrefs();
+  const selectionHandlers = useCopyOnSelection(copyOnSelection, copyWithSource);
 
   const info = useEffectQuery(
     ["local-repo", path, "info"],
@@ -845,7 +845,7 @@ function FileDiff({
     { retry: false },
   );
   return (
-    <section id={id} className="scroll-mt-10 overflow-clip rounded-xl border border-hair bg-page">
+    <section id={id} data-source-path={f.path} data-source-kind={f.staged ? "staged" : "working tree"} className="scroll-mt-10 overflow-clip rounded-xl border border-hair bg-page">
       <header className="sticky top-0 z-10 flex min-h-11 flex-wrap items-center gap-3 border-b border-hair bg-desk px-4 py-2">
         <span className="mono min-w-0 flex-1 truncate text-[12px] text-ink">{f.path}</span>
         <span className="text-[11px] text-ink-3">
@@ -1056,7 +1056,7 @@ function CommitRow({ repo, c, wrap, onReview }: { repo: string; c: S.LocalCommit
         <div className="mt-2 mb-3 grid gap-3 pl-[76px]">
           {show.isPending ? <p className="text-[12.5px] text-ink-3">Loading the commit…</p> : null}
           {parts.map((p) => (
-            <section key={p.file} className="rounded-lg border border-edge bg-page">
+            <section key={p.file} data-source-path={p.file} data-revision={c.hash} className="rounded-lg border border-edge bg-page">
               <header className="flex h-8 items-center border-b border-hair px-3">
                 <span className="mono truncate text-[12px] text-ink">{p.file}</span>
               </header>

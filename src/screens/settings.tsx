@@ -234,6 +234,13 @@ export function SettingsContent() {
                 onChange={(value) => set("copyOnSelection", value)}
               />
               <Toggle
+                label="Include file path and lines on selection"
+                hint="Add the source location and revision for an agent. Press Ctrl+C for plain text."
+                checked={prefs.copyWithSource}
+                disabled={!prefs.copyOnSelection}
+                onChange={(value) => set("copyWithSource", value)}
+              />
+              <Toggle
                 label="Restore previous session"
                 hint="Reopen the last screen and return to where you were reading in a review."
                 checked={prefs.restoreSession}

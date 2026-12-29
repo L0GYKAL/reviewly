@@ -573,6 +573,7 @@ export function ReadPane({
     prRef,
     headSha: pull.head.sha,
     baseSha: localBaseSha ?? pull.base.sha,
+    comparisonBase: localBaseSha,
     localBranch,
     clone,
     onCommitPr,
@@ -1235,6 +1236,7 @@ interface FileCtx {
   readonly localBranch: boolean;
   readonly headSha: string;
   readonly baseSha: string;
+  readonly comparisonBase?: string;
   readonly clone: string | null;
   readonly onCommitPr?: (number: number) => void;
   readonly split: boolean;
@@ -1410,6 +1412,11 @@ const FileSection = memo(function FileSection({
     <section
       id={fileAnchor(f.filename)}
       data-file={f.filename}
+      data-source-path={f.filename}
+      data-previous-path={f.previous_filename ?? undefined}
+      data-source-repo={ctx.prRef.number ? `${repo}#${ctx.prRef.number}` : repo}
+      data-revision={ctx.headSha}
+      data-previous-revision={ctx.comparisonBase}
       className="min-w-0 after:block after:h-8 after:content-['']"
     >
       <header className="sticky top-0 z-10 flex h-9 items-center gap-2 border-y border-hair bg-page px-1">

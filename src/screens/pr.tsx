@@ -183,7 +183,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   const updateAvailable = branch?.updateAvailable ?? pr.updateAvailable;
   const inbox = usePullRequestInbox();
   const prefs = usePrefs();
-  const selectionHandlers = useCopyOnSelection(prefs.copyOnSelection);
+  const selectionHandlers = useCopyOnSelection(prefs.copyOnSelection, prefs.copyWithSource);
 
   // where this PR sits in the list, for "k of N" and ↑↓
   const list = useMemo(
