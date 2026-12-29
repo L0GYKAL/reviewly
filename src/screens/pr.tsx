@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { useCopyOnSelection } from "@/features/pr/copy-selection";
 import { useRegisterCommands } from "@/app/commands";
 import { useKeyScope } from "@/app/keys";
 import { settingsCategoryStore } from "@/app/settings-navigation";
@@ -182,6 +183,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
   const updateAvailable = branch?.updateAvailable ?? pr.updateAvailable;
   const inbox = usePullRequestInbox();
   const prefs = usePrefs();
+  const selectionHandlers = useCopyOnSelection(prefs.copyOnSelection);
 
   // where this PR sits in the list, for "k of N" and ↑↓
   const list = useMemo(
@@ -1943,6 +1945,7 @@ export function ReviewWorkspace({ prRef: ref, origin = "inbox", branch }: {
 
   return (
     <Tabs
+      {...selectionHandlers}
       value={view}
       onValueChange={(value) => {
         const next = value as PrView;

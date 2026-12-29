@@ -184,13 +184,13 @@ function DefinitionCard({
             ))}
           </ul>
           {chosen ? (
-            <pre className="mono max-h-56 overflow-auto border-t border-hair bg-sink px-3 py-2 text-[11.5px] leading-[18px] text-ink-2 scrollbar-thin">
+            <pre data-source-preview className="selectable mono max-h-56 overflow-auto border-t border-hair bg-sink px-3 py-2 text-[11.5px] leading-[18px] text-ink-2 scrollbar-thin">
               {slice.map((l, i) => {
                 const n = from + i + 1;
                 return (
                   <span key={n} className={cn("block", n === chosen.line && "text-ink")}>
                     <span className="tnum mr-3 inline-block w-8 text-right text-ink-3">{n}</span>
-                    {l}
+                    <span data-review-code>{l}</span>
                   </span>
                 );
               })}

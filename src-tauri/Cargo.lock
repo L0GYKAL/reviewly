@@ -3909,6 +3909,7 @@ dependencies = [
  "dashmap",
  "dotenvy",
  "futures",
+ "gtk",
  "keyring",
  "objc2",
  "objc2-app-kit",

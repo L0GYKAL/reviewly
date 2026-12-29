@@ -449,7 +449,7 @@ const Code = memo(function Code({
     ? markRanges(highlightLine(text, lang), ranges)
     : highlightLine(text, lang);
   // biome-ignore lint/security/noDangerouslySetInnerHtml: Prism output of our own escaping, marks inserted between tags only
-  return <span dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span data-review-code dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
 const rowCls = (kind: DiffLine["kind"]) =>
@@ -522,7 +522,7 @@ function HunkHeader({ text, cols, aside }: { text: string; cols: number; aside?:
       <td colSpan={cols} className="px-3 py-0.5 text-[11.5px] text-ink-3">
         <span className="flex items-center gap-2">
           <span className="truncate">
-            {text.replace(/^@@.*?@@ ?/, "")}
+            <span data-source-heading>{text.replace(/^@@.*?@@ ?/, "")}</span>
             <span className="ml-2 text-ink-3/70">{text.match(/@@.*?@@/)?.[0]}</span>
           </span>
           {aside}

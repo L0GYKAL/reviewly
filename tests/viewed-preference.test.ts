@@ -7,3 +7,8 @@ test("automatic Viewed requires a fresh opt-in", () => {
   expect(decodePrefs({ autoMarkRead: true }).autoMarkViewedOnScroll).toBe(false);
   expect(decodePrefs({ autoMarkViewedOnScroll: true }).autoMarkViewedOnScroll).toBe(true);
 });
+
+test("copy on selection defaults on and preserves an explicit opt-out", () => {
+  expect(decodePrefs({}).copyOnSelection).toBe(true);
+  expect(decodePrefs({ copyOnSelection: false }).copyOnSelection).toBe(false);
+});

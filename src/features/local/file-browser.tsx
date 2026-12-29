@@ -345,12 +345,13 @@ export function FilePreview({
                 {i + 1}
               </td>
               <td
+                data-review-code
                 className={cn(
                   "selectable pr-3 text-ink",
                   wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
                 )}
                 // biome-ignore lint/security/noDangerouslySetInnerHtml: Prism output of the file's own text
-                dangerouslySetInnerHTML={{ __html: highlightLine(l, lang) || " " }}
+                dangerouslySetInnerHTML={{ __html: highlightLine(l, lang) }}
               />
             </tr>
           ))}

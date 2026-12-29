@@ -48,6 +48,7 @@ import { type AppServices, run, useEffectQuery } from "@/effect/runtime";
 import type * as S from "@/effect/schema";
 import { providerName } from "@/effect/services/Ai";
 import { Git } from "@/effect/services/Git";
+import { useCopyOnSelection } from "@/features/pr/copy-selection";
 import { usePrefs } from "@/effect/services/Prefs";
 import { age } from "@/features/list/row";
 import { FilePreview } from "@/features/local/file-browser";
@@ -74,7 +75,8 @@ export function LocalRepoScreen() {
   const name = path.split("/").pop() ?? path;
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const wrap = usePrefs((p) => p.wrapLines);
+  const { wrapLines: wrap, copyOnSelection } = usePrefs();
+  const selectionHandlers = useCopyOnSelection(copyOnSelection);
 
   const info = useEffectQuery(
     ["local-repo", path, "info"],
@@ -385,6 +387,7 @@ export function LocalRepoScreen() {
   const stagedCount = t.staged.length;
   return (
     <Tabs
+      {...selectionHandlers}
       value={view}
       onValueChange={(value) => {
         setView(value as typeof view);

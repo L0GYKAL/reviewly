@@ -228,6 +228,12 @@ export function SettingsContent() {
             </header>
             <Section title="Behaviour">
               <Toggle
+                label="Copy on selection"
+                hint="Copy selected file text, rendered Markdown and review comments to the clipboard. Excludes text you’re editing."
+                checked={prefs.copyOnSelection}
+                onChange={(value) => set("copyOnSelection", value)}
+              />
+              <Toggle
                 label="Restore previous session"
                 hint="Reopen the last screen and return to where you were reading in a review."
                 checked={prefs.restoreSession}

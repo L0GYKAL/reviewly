@@ -13,6 +13,15 @@ use state::AppState;
 use tauri::menu::{MenuBuilder, MenuItem, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{Emitter, Manager};
 
+// Synchronous Tauri commands run on the UI thread, as GTK requires.
+// Use the cleaned text for both regular paste and Linux middle-click paste.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn copy_linux_selection(text: String) {
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(&text);
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_PRIMARY).set_text(&text);
+}
+
 // Only expose aggregate available memory. Other platforms use activity alone.
 #[tauri::command]
 fn available_memory_mib() -> Option<u64> {
@@ -322,6 +331,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "linux")]
+            copy_linux_selection,
             available_memory_mib,
             agent::agent_ready,
             // auth

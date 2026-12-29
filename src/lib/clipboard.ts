@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { isNative } from "@/effect/Tauri";
 
@@ -21,6 +22,14 @@ export async function copyPlainText(text: string): Promise<void> {
     await writeText(text);
   } else {
     await navigator.clipboard.writeText(text);
+  }
+}
+
+export async function copySelectionText(text: string): Promise<void> {
+  if (isNative() && /Linux/.test(navigator.platform)) {
+    await invoke("copy_linux_selection", { text });
+  } else {
+    await copyPlainText(text);
   }
 }
 
