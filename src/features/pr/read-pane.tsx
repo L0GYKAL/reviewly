@@ -27,6 +27,7 @@ import { Git } from "@/effect/services/Git";
 import { GitHub, type PrRef } from "@/effect/services/GitHub";
 import { age } from "@/features/list/row";
 import { copyPlainText } from "@/lib/clipboard";
+import { fileReference } from "@/lib/selection-reference";
 import { linesText } from "@/lib/diff";
 import { classify, type HIDE_LABEL } from "@/lib/focus";
 import type { GuidedStep } from "@/lib/guided";
@@ -1298,6 +1299,7 @@ const FileSection = memo(function FileSection({
   const deleted = f.status === "removed";
   const showMarkdown = open && markdown && canPreviewMarkdown(f);
   const repo = `${ctx.prRef.owner}/${ctx.prRef.repo}`;
+  const sourceRepo = ctx.prRef.number ? `${repo}#${ctx.prRef.number}` : repo;
   const encodedPath = f.filename.split("/").map(encodeURIComponent).join("/");
   const permalink = githubWebUrl(
     `${repo}/blob/${deleted ? ctx.baseSha : ctx.headSha}/${encodedPath}`,
@@ -1415,7 +1417,7 @@ const FileSection = memo(function FileSection({
       data-file={f.filename}
       data-source-path={f.filename}
       data-previous-path={f.previous_filename ?? undefined}
-      data-source-repo={ctx.prRef.number ? `${repo}#${ctx.prRef.number}` : repo}
+      data-source-repo={sourceRepo}
       data-revision={ctx.headSha}
       data-previous-revision={ctx.comparisonBase}
       className="min-w-0 after:block after:h-8 after:content-['']"
@@ -1432,7 +1434,14 @@ const FileSection = memo(function FileSection({
           {f.filename}
         </span>
         <span className="flex shrink-0 items-center gap-0.5">
-          <CopyFilePathButton path={f.filename} />
+          <CopyFilePathButton
+            reference={fileReference({
+              path: f.filename,
+              repo: sourceRepo,
+              revision: ctx.headSha,
+              previousRevision: ctx.baseSha,
+            }, deleted)}
+          />
           {!ctx.localBranch ? (
             <>
               <IconButton
@@ -1635,13 +1644,13 @@ function copyFileDetail(text: string, message: string) {
     .catch((error) => toast.fail("Couldn’t copy it", error));
 }
 
-function CopyFilePathButton({ path }: { path: string }) {
+function CopyFilePathButton({ reference }: { reference: string }) {
   return (
     <IconButton
       size={6}
-      label="Copy the path"
+      label="Copy file path with review and commit"
       className="shrink-0"
-      onClick={() => copyFileDetail(path, "Path copied")}
+      onClick={() => copyFileDetail(reference, "File reference copied")}
     >
       <Copy className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
     </IconButton>

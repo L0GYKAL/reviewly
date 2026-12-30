@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { decodePrefs } from "../src/effect/services/Prefs";
-import { referencedSelection } from "../src/lib/selection-reference";
+import { fileReference, referencedSelection } from "../src/lib/selection-reference";
 
 const source = { path: "src/lib/Price.sol", repo: "org/contracts#8", revision: "0123456789abcdef" };
 
@@ -32,4 +32,18 @@ test("rename and mixed diff ranges use the right sides and skip hidden lines", (
 test("Markdown snippets can contain fences and omit unknown line numbers", () => {
   expect(referencedSelection({ path: "README.md", kind: "Markdown" }, [{ text: "```" }]))
     .toBe("README.md [Markdown]\n````\n```\n````");
+});
+
+test("file headers copy the selection reference without a line range or snippet", () => {
+  expect(fileReference(source)).toBe("src/lib/Price.sol [org/contracts#8 @0123456789ab]");
+  expect(fileReference(source)).toBe(referencedSelection(source, [{ text: "price" }]).split("\n")[0]);
+  expect(fileReference({ ...source, repo: "local/contracts" }))
+    .toBe("src/lib/Price.sol [local/contracts @0123456789ab]");
+  expect(fileReference({ path: "docs/a b.md" })).toBe("docs/a b.md");
+});
+
+test("deleted files point to the old revision and renamed files to the new path", () => {
+  const file = { ...source, previousPath: "old.sol", previousRevision: "abcd123456789" };
+  expect(fileReference(file, true)).toBe("old.sol [org/contracts#8 @abcd12345678 old]");
+  expect(fileReference(file)).toBe("src/lib/Price.sol [org/contracts#8 @0123456789ab]");
 });
