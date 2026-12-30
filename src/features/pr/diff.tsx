@@ -1,5 +1,6 @@
 import { observeChunk } from "./viewport-recovery";
-import { UnfoldVertical } from "lucide-react";
+import { CONTEXT_BATCH_SIZE, contextWindow, type Direction, type Expansion } from "./context-gap";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { type CSSProperties, Fragment, memo, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -65,7 +66,6 @@ export interface DiffProps {
 }
 
 const lineKey = (side: Side, n: number) => `${side}${n}`;
-const CONTEXT_BATCH_SIZE = 20;
 /** The DOM id of one diff line, unique across files. */
 export const lineId = (prefix: string, side: Side, n: number) => `${prefix}-${lineKey(side, n)}`;
 
@@ -82,6 +82,8 @@ type HunkProps = {
   lang: string;
   codeCls: string;
   pick: Pick;
+  showHeader: boolean;
+  inlineAside?: ReactNode;
   /** The changed stretches inside paired lines, to light. */
   intra: ReturnType<typeof intraPairs>;
   aside?: (hunk: Hunk) => ReactNode;
@@ -140,8 +142,8 @@ export function Diff({
     return lines;
   }, [fullText]);
   const intra = useMemo(() => intraPairs(hunks), [hunks]);
-  const [expanded, setExpanded] = useState<ReadonlyMap<Gap, number>>(() => new Map());
-  useEffect(() => {
+  const [expanded, setExpanded] = useState<ReadonlyMap<Gap, Expansion>>(() => new Map());
+  useLayoutEffect(() => {
     setExpanded((current) => current.size ? new Map() : current);
   }, [gaps]);
   const lang = useMemo(() => detectLanguage(filename), [filename]);
@@ -237,20 +239,19 @@ export function Diff({
 
   const cols = split ? 4 : 3;
   const codeCls = cn("diff-code-cell", wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre");
-  const gapWindows = gaps.map((gap, i) => {
-    const requested = expanded.get(gap) ?? 0;
+  const gapWindows = gaps.map((gap) => {
     const end = fileLines ? Math.min(gap.toNew ?? fileLines.length, fileLines.length) : gap.toNew;
     const total = end == null ? null : Math.max(0, end - gap.fromNew + 1);
-    const count = fileLines ? Math.min(requested, total ?? 0) : 0;
-    return {
-      requested,
-      count,
-      start: i === 0 ? (total ?? 0) - count : 0,
-      remaining: total == null ? null : total - count,
-    };
+    return contextWindow(total, fileLines ? expanded.get(gap) : undefined);
   });
-  const expand = (gap: Gap, count: number) => {
-    setExpanded((current) => new Map(current).set(gap, (current.get(gap) ?? 0) + count));
+  const expand = (gap: Gap, direction: Direction, count: number) => {
+    setExpanded((current) => {
+      const previous = current.get(gap) ?? { down: 0, up: 0 };
+      return new Map(current).set(gap, {
+        ...previous,
+        [direction]: previous[direction] + count,
+      });
+    });
     if (!fileLines) onNeedFullText?.();
   };
   const contextRows = (gap: Gap, start: number, count: number) => {
@@ -287,49 +288,63 @@ export function Diff({
     pinnedLines.some(({ side, line }) => (side === "L" ? oldLine : newLine) === line);
   const renderGap = (i: number) => {
     const gap = gaps[i];
-    const { requested, start, count, remaining } = gapWindows[i];
+    const { down, up, upStart, remaining } = gapWindows[i];
     const batch = Math.min(CONTEXT_BATCH_SIZE, remaining ?? CONTEXT_BATCH_SIZE);
     let control = null;
     if (batch > 0 && (fileLines || onNeedFullText)) {
-      control = requested > 0 && !fileLines ? (
+      control = expanded.has(gap) && !fileLines ? (
         <tr data-context-control className="bg-sink">
           <td colSpan={cols} className="px-3 py-0.5 text-[11.5px] text-ink-3">
             {fullText === null ? <button type="button" className="underline" onClick={onNeedFullText}>Retry loading unchanged lines</button> : "Loading the file…"}
           </td>
         </tr>
-      ) : <GapRow cols={cols} size={batch} remaining={remaining} onExpand={() => expand(gap, batch)} />;
+      ) : (
+        <GapRow
+          cols={cols}
+          size={batch}
+          remaining={remaining}
+          onDown={i > 0 ? () => expand(gap, "down", batch) : undefined}
+          onUp={i < hunks.length ? () => expand(gap, "up", batch) : undefined}
+        />
+      );
     }
     const controlRows = windowed && control ? <tbody>{control}</tbody> : control;
-    let context: ReactNode = null;
-    if (count > 0) {
-      if (!windowed) {
-        context = contextRows(gap, start, count);
-      } else {
-        context = Array.from({ length: Math.ceil(count / DIFF_CHUNK_SIZE) }, (_, index) => {
-          const offset = index * DIFF_CHUNK_SIZE;
-          const firstLine = start + offset;
-          const length = Math.min(DIFF_CHUNK_SIZE, count - offset);
-          const pinned = pinnedLines.some(({ side, line }) => {
-            const first = (side === "L" ? gap.fromOld : gap.fromNew) + firstLine;
-            return line >= first && line < first + length;
-          });
-          return (
-            <DiffChunk lineHeight={lineHeight} key={firstLine} count={length} cols={cols} scrollRef={scrollRef} pinned={pinned}>
-              {() => contextRows(gap, firstLine, length)}
-            </DiffChunk>
-          );
+    const slice = (start: number, count: number) => {
+      if (!count) return null;
+      if (!windowed) return contextRows(gap, start, count);
+      return Array.from({ length: Math.ceil(count / DIFF_CHUNK_SIZE) }, (_, index) => {
+        const offset = index * DIFF_CHUNK_SIZE;
+        const firstLine = start + offset;
+        const length = Math.min(DIFF_CHUNK_SIZE, count - offset);
+        const pinned = pinnedLines.some(({ side, line }) => {
+          const first = (side === "L" ? gap.fromOld : gap.fromNew) + firstLine;
+          return line >= first && line < first + length;
         });
-      }
-    }
-    return i === 0 ? <>{controlRows}{context}</> : <>{context}{controlRows}</>;
+        return (
+          <DiffChunk lineHeight={lineHeight} key={firstLine} count={length} cols={cols} scrollRef={scrollRef} pinned={pinned}>
+            {() => contextRows(gap, firstLine, length)}
+          </DiffChunk>
+        );
+      });
+    };
+    return <>{slice(0, down)}{controlRows}{slice(upStart, up)}</>;
   };
   const renderHunk = (hunk: Hunk, hunkIndex: number, start = 0, count?: number) => {
-    const props = { hunk, lang, under, onComment, idPrefix, codeCls, pick, intra, aside };
+    const gap = gapWindows[hunkIndex];
+    const joined = gap.count > 0 && gap.remaining === 0;
+    const props = {
+      hunk, lang, under, onComment, idPrefix, codeCls, pick, intra, aside,
+      showHeader: start === 0 && !joined,
+      // Preserve the clone's blame action without a separator between contiguous lines.
+      inlineAside: joined && start === 0 && aside ? (
+        <span className="float-right ml-2 flex max-w-[40%] select-none">{aside(hunk)}</span>
+      ) : null,
+    };
+    const end = count == null ? undefined : start + count;
     return split ? (
-      <SplitHunk {...props} rows={splitRows[hunkIndex].slice(start, count == null ? undefined : start + count)}
-        showHeader={start === 0} />
+      <SplitHunk {...props} rows={splitRows[hunkIndex].slice(start, end)} />
     ) : (
-      <UnifiedHunk {...props} lines={hunk.lines.slice(start, count == null ? undefined : start + count)} />
+      <UnifiedHunk {...props} lines={hunk.lines.slice(start, end)} />
     );
   };
   const renderHunkChunks = (hunk: Hunk, i: number) => {
@@ -537,27 +552,40 @@ function GapRow({
   cols,
   size,
   remaining,
-  onExpand,
+  onDown,
+  onUp,
 }: {
   cols: number;
   size: number;
   remaining: number | null;
-  onExpand: () => void;
+  onDown?: () => void;
+  onUp?: () => void;
 }) {
+  const button = (direction: Direction, onClick?: () => void) => {
+    if (!onClick) return null;
+    const Icon = direction === "down" ? ArrowDown : ArrowUp;
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={`Expand ${direction} by ${size} unchanged line${size === 1 ? "" : "s"}`}
+        className="flex h-7 items-center gap-1 rounded px-2 text-ink-2 hover:bg-raise hover:text-ink"
+      >
+        <Icon className="size-3.5" aria-hidden />
+        Expand {direction} {size}
+      </button>
+    );
+  };
   return (
     <tr data-context-control className="bg-sink">
-      <td colSpan={cols} className="px-3 py-0 font-sans text-[11.5px]">
-        <button
-          type="button"
-          onClick={onExpand}
-          className="flex h-6 items-center gap-2 text-ink-3 hover:text-ink"
-        >
-          <UnfoldVertical className="size-3.5" strokeWidth={1.75} />
-          {`Expand ${size} unchanged line${size === 1 ? "" : "s"}`}
-          {remaining != null && remaining > size ? (
-            <span className="text-ink-3">· {remaining} hidden</span>
-          ) : null}
-        </button>
+      <td colSpan={cols} className="px-1 py-0 font-sans text-[11.5px]">
+        <div className="flex flex-wrap items-center gap-1">
+          {button("down", onDown)}
+          {button("up", onUp)}
+          {remaining != null && (
+            <span className="text-ink-3">{remaining} unchanged line{remaining === 1 ? "" : "s"} hidden</span>
+          )}
+        </div>
       </td>
     </tr>
   );
@@ -685,6 +713,8 @@ function ContextRows({
 
 function UnifiedHunk({
   hunk,
+  showHeader,
+  inlineAside,
   lines,
   lang,
   under,
@@ -699,7 +729,9 @@ function UnifiedHunk({
     <>
       {lines.map((l, i) => {
         if (l.kind === "hunk")
-          return <HunkHeader key={`h${i}`} text={l.text} cols={3} aside={aside?.(hunk)} />;
+          return showHeader ? (
+            <HunkHeader key={`h${i}`} text={l.text} cols={3} aside={aside?.(hunk)} />
+          ) : null;
         const side: Side = l.kind === "del" ? "L" : "R";
         const n = side === "L" ? l.oldLine : l.newLine;
         const below = n != null ? under(side, n) : null;
@@ -716,6 +748,7 @@ function UnifiedHunk({
               <GutterLabel label={l.oldLine} side={side} n={n} pick={pick} enabled={!!onComment} />
               <GutterLabel label={l.newLine} side={side} n={n} pick={pick} enabled={!!onComment} />
               <td className={cn("pr-4 pl-1 align-top", codeCls)}>
+                {i === 1 ? inlineAside : null}
                 <span className="inline-flex h-[var(--code-line)] w-5 items-center align-top">
                   <Plus side={side} n={n} pick={pick} enabled={!!onComment} />
                 </span>
@@ -742,6 +775,7 @@ function SplitHunk({
   hunk,
   rows,
   showHeader,
+  inlineAside,
   lang,
   under,
   onComment,
@@ -750,8 +784,8 @@ function SplitHunk({
   pick,
   intra,
   aside,
-}: HunkProps & { rows: ReturnType<typeof toSplit>; showHeader: boolean }) {
-  const cell = (side: Side, n: number | null, l: DiffLine | null) => {
+}: HunkProps & { rows: ReturnType<typeof toSplit> }) {
+  const cell = (side: Side, n: number | null, l: DiffLine | null, action?: ReactNode) => {
     const on = n != null && pick.sel(side, n);
     return (
       <>
@@ -769,6 +803,7 @@ function SplitHunk({
           data-side={n != null ? side : undefined}
           data-sel={on || undefined}
         >
+          {action}
           {l ? (
             <>
               <span className="inline-flex h-[var(--code-line)] w-5 items-center align-top">
@@ -805,7 +840,7 @@ function SplitHunk({
           >
             <tr className="group">
               {cell("L", left?.oldLine ?? null, left)}
-              {cell("R", right?.newLine ?? null, right)}
+              {cell("R", right?.newLine ?? null, right, i === 1 ? inlineAside : null)}
             </tr>
           </RowGroup>
         );
