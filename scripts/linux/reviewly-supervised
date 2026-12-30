@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Install beside the real reviewly executable, and link this file as reviewly in PATH.
+set -eu
+binary="$(dirname "$(readlink -f "$0")")/reviewly"
+unit=reviewly-desktop.service
+# Tauri uses the second launch to present an existing window. During
+# auto-restart, do not bypass the delay by running a second primary.
+if ! command -v systemd-run >/dev/null || ! systemctl --user show -p Version >/dev/null 2>&1; then
+    exec "$binary" "$@"
+fi
+case "$(systemctl --user show "$unit" -p ActiveState --value)" in
+    active) exec "$binary" "$@" ;;
+    activating|deactivating) exit 0 ;;
+esac
+exec systemd-run --user --collect --quiet --unit="$unit" \
+    --property=Type=exec --property=PartOf=graphical-session.target \
+    --property=OOMPolicy=continue --property=Restart=on-failure \
+    --property=RestartSec=8s --property=StartLimitIntervalSec=180s \
+    --property=StartLimitBurst=3 -- "$binary" "$@"
