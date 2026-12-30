@@ -22,3 +22,15 @@ test("focus and activity recover only when RAM permits", () => {
   expect(poll("sleep", 3000)).toBe(120_000);
   expect(poll("quiet", 120_000)).toBe(120_000);
 });
+
+test("visible reviews react within two seconds and rapid pressure immediately trims speculative work", async () => {
+  const { sampleDelay, pressure } = await import("../src/lib/review-activity");
+  expect(sampleDelay("active")).toBeLessThanOrEqual(2000);
+  expect(sampleDelay("quiet")).toBeLessThanOrEqual(2000);
+  expect(sampleDelay("sleep")).toBeLessThanOrEqual(2000);
+  expect(pressure(1500, "active", 3)).toBe("quiet");
+  expect(pressure(1500, "active", 10)).toBe("sleep");
+  expect(pressure(1500, "sleep", 6)).toBe("sleep");
+  expect(pressure(1500, "quiet", 2)).toBe("quiet");
+  expect(pressure(1500, "sleep", 0)).toBe("active");
+});

@@ -1,4 +1,4 @@
-import { observeElementRect, type Virtualizer } from "@tanstack/react-virtual";
+import { observeElementOffset, observeElementRect, type Virtualizer } from "@tanstack/react-virtual";
 
 type Listener = (visible: boolean) => void;
 
@@ -76,6 +76,8 @@ export function watchViewport(root: HTMLElement, check: () => void) {
   const events = ["focus", "pageshow", "resize"];
   for (const name of events) window.addEventListener(name, schedule);
   document.addEventListener("visibilitychange", schedule);
+  root.addEventListener("wheel", schedule, { passive: true });
+  root.addEventListener("scrollend", schedule);
   root.addEventListener("scroll", schedule, { passive: true });
   root.addEventListener("click", schedule);
   schedule();
@@ -83,6 +85,8 @@ export function watchViewport(root: HTMLElement, check: () => void) {
     clearTimeout(timer);
     for (const name of events) window.removeEventListener(name, schedule);
     document.removeEventListener("visibilitychange", schedule);
+    root.removeEventListener("wheel", schedule);
+    root.removeEventListener("scrollend", schedule);
     root.removeEventListener("scroll", schedule);
     root.removeEventListener("click", schedule);
   };
@@ -104,4 +108,32 @@ export function observeReviewRect(
   const stop = observeElementRect(list, refresh);
   const stopRecovery = watchViewport(root, refresh);
   return () => { stop?.(); stopRecovery(); };
+}
+
+// Reconcile from the actual viewport without scrolling it. Ignore sub-pixel
+// differences from zoom and do not measure a hidden pane.
+export function reconcileOffset(
+  root: Pick<HTMLElement, "clientHeight" | "scrollTop">,
+  offset: number | null,
+  update: (offset: number, scrolling: boolean) => void,
+) {
+  const actual = Math.max(0, root.scrollTop);
+  if (Math.abs(actual - (offset ?? 0)) >= 1 && root.clientHeight > 0) update(actual, false);
+}
+
+export function observeReviewOffset(
+  list: Virtualizer<HTMLDivElement, HTMLDivElement>,
+  update: (offset: number, scrolling: boolean) => void,
+) {
+  const root = list.scrollElement;
+  if (!root) return;
+  const stop = observeElementOffset(list, update);
+  const refresh = () => {
+    if (!document.hidden) reconcileOffset(root, list.scrollOffset, update);
+  };
+  // No chunk scan or React update on the healthy path. Also catches
+  // scrollbar drags when neither scroll nor wheel reached the renderer.
+  const timer = window.setInterval(refresh, 750);
+  const unwatch = watchViewport(root, refresh);
+  return () => { window.clearInterval(timer); unwatch(); stop?.(); };
 }

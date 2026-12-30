@@ -1,4 +1,4 @@
-import { checkChunks, observeReviewRect, watchViewport } from "./viewport-recovery";
+import { checkChunks, observeReviewOffset, observeReviewRect, watchViewport } from "./viewport-recovery";
 import { limits, useReviewMode } from "@/lib/review-activity";
 import { Button } from "@/components/ui/button";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
@@ -378,6 +378,7 @@ export function ReadPane({
     getItemKey: getFileKey,
     // Use the live layout height even if a queued observer entry predates a click.
     observeElementRect: observeReviewRect,
+    observeElementOffset: observeReviewOffset,
     measureElement: (row, _, instance) =>
       row.offsetHeight || instance.options.estimateSize(Number(row.dataset.index)),
     overscan: limits[mode].overscan,

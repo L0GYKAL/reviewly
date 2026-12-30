@@ -11,8 +11,11 @@ export const limits = {
 
 // Use available memory (including reclaimable pages), with separate recovery
 // thresholds so one cache eviction can't immediately restart speculative work.
-export function pressure(available: number, previous: ReviewMode): ReviewMode {
+export function pressure(available: number, previous: ReviewMode, stalls = 0): ReviewMode {
+  // PSI full measures system-wide stalls that MemAvailable alone can miss.
+  if (stalls >= 10 || (previous === "sleep" && stalls >= 5)) return "sleep";
   if (available < 512 || (previous === "sleep" && available < 768)) return "sleep";
+  if (stalls >= 3 || (previous !== "active" && stalls >= 2)) return "quiet";
   if (available < 1024 || (previous !== "active" && available < 1280)) return "quiet";
   return "active";
 }
@@ -36,6 +39,10 @@ function subscribe(listener: () => void) {
 export const currentMode = () => mode;
 export const useReviewMode = () => useSyncExternalStore(subscribe, currentMode);
 
+export function sampleDelay(ram: ReviewMode) {
+  return ram === "active" ? 2000 : 1000;
+}
+
 export function monitorReviews(trim: (mode: ReviewMode) => void) {
   let last = Date.now();
   let ram: ReviewMode = "active";
@@ -51,20 +58,28 @@ export function monitorReviews(trim: (mode: ReviewMode) => void) {
     last = Date.now();
     if (mode !== "active") update();
   }
+  let timer: number | undefined;
+  let lastTrim = 0;
   async function sample() {
-    const before = mode;
+    window.clearTimeout(timer);
     update();
-    if (before === mode) trim(mode);
     if (sampling || document.hidden || !("__TAURI_INTERNALS__" in window)) return;
     sampling = true;
     try {
-      const available = await invoke<number | null>("available_memory_mib");
-      ram = available == null ? "active" : pressure(available, ram);
+      const reading = await invoke<[number, number] | null>("memory_reading");
+      if (reading !== null) ram = pressure(reading[0], ram, reading[1]);
     } catch {
-      ram = "active";
+      // Keep the last known pressure level during a transient IPC failure.
     } finally {
       sampling = false;
+      const before = mode;
       update();
+      if (before !== mode) lastTrim = Date.now();
+      else if (Date.now() - lastTrim >= 15_000) {
+        trim(mode);
+        lastTrim = Date.now();
+      }
+      if (!document.hidden) timer = window.setTimeout(sample, sampleDelay(ram));
     }
   }
   for (const event of ["pointerdown", "keydown", "scroll", "wheel", "focus"]) {
@@ -76,5 +91,4 @@ export function monitorReviews(trim: (mode: ReviewMode) => void) {
     void sample();
   });
   void sample();
-  window.setInterval(sample, 15_000);
 }

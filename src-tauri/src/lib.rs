@@ -6,6 +6,8 @@ mod creds;
 mod error;
 #[cfg(target_os = "linux")]
 mod fullscreen;
+#[cfg(target_os = "linux")]
+mod recovery;
 mod github_instance;
 mod state;
 mod tray;
@@ -24,14 +26,12 @@ fn copy_linux_selection(text: String) {
     gtk::Clipboard::get(&gtk::gdk::SELECTION_PRIMARY).set_text(&text);
 }
 
-// Only expose aggregate available memory. Other platforms use activity alone.
+// Read procfs off the GTK thread. PSI is optional on older kernels.
 #[tauri::command]
-fn available_memory_mib() -> Option<u64> {
+async fn memory_reading() -> Option<(u64, f64)> {
     #[cfg(target_os = "linux")]
     {
-        let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-        let available = info.lines().find_map(|s| s.strip_prefix("MemAvailable:"))?;
-        Some(available.split_whitespace().next()?.parse::<u64>().ok()? / 1024)
+        recovery::reading()
     }
     #[cfg(not(target_os = "linux"))]
     None
@@ -306,6 +306,9 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = recovery::install(&window) {
+                    tracing::warn!("Could not install renderer recovery: {error}");
+                }
                 if let Err(error) = fullscreen::install(window) {
                     tracing::warn!("Could not register native F11 shortcut: {error}");
                 }
@@ -344,7 +347,7 @@ pub fn run() {
             copy_linux_selection,
             #[cfg(target_os = "linux")]
             fullscreen::toggle_linux_fullscreen,
-            available_memory_mib,
+            memory_reading,
             agent::agent_ready,
             // auth
             commands::auth::auth_status,
